@@ -1,0 +1,2211 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><style>body{margin:0}[hidden]{display:none!important}</style></head><body><title>Ice Season Explorer</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one working screen; map on the left, the selected cell's signature on the right
+   (stacked below the map on phones). Ice-chart blues on a cool neutral ground. */
+:root {
+  --bg: #f3f5f7;
+  --surface: #ffffff;
+  --fg: #15212c;
+  --muted: #5d6974;
+  --line: #d6dce2;
+  --accent: #1c5cab;
+  --land: #d9d6cf;
+  --land-edge: #b9b4aa;
+  --chip: #e7edf3;
+  --font-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-data: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e141a; --surface: #151d25; --fg: #e3eaf0; --muted: #94a2ae; --line: #2a3541;
+    --accent: #86b6ef; --land: #3a3e42; --land-edge: #555a5f; --chip: #1f2a35; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e141a; --surface: #151d25; --fg: #e3eaf0; --muted: #94a2ae; --line: #2a3541;
+  --accent: #86b6ef; --land: #3a3e42; --land-edge: #555a5f; --chip: #1f2a35; color-scheme: dark;
+}
+html, body { background: var(--bg); color: var(--fg); }
+body {
+  font-family: var(--font-body); font-size: 14px; line-height: 1.45;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 14px 24px;
+}
+h1, h2, h3 { font-family: var(--font-display); font-weight: 600; margin: 0; text-wrap: balance; }
+h1 { font-size: 1.45rem; letter-spacing: 0.01em; }
+h2 { font-size: 1.15rem; }
+h3 { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
+.num, td, .readout, .legend-ticks { font-variant-numeric: tabular-nums; }
+
+header.top { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; margin-bottom: 12px; }
+header.top p { margin: 0; color: var(--muted); max-width: 70ch; }
+
+.controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-bottom: 10px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface); }
+.seg button {
+  font: 500 0.85rem var(--font-body); color: var(--fg); background: transparent; border: 0;
+  padding: 6px 11px; cursor: pointer; border-right: 1px solid var(--line);
+}
+.seg button:last-child { border-right: 0; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--surface); }
+select {
+  font: 500 0.85rem var(--font-body); color: var(--fg); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; max-width: 100%;
+}
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button {
+  font: 500 0.8rem var(--font-data); color: var(--fg); background: var(--chip); border: 1px solid transparent;
+  border-radius: 999px; padding: 4px 10px; cursor: pointer;
+}
+.chips[hidden] { display: none; }
+.pick { display: inline-flex; gap: 6px; align-items: center; font-size: 0.82rem; color: var(--muted); }
+.pick[hidden] { display: none; }
+.seasonramp { display: inline-block; width: 90px; height: 4px; border-radius: 2px; vertical-align: middle; margin: 0 6px; }
+.chips button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: var(--surface); }
+button:focus-visible, select:focus-visible, canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Map beside the cell's tables; below them the polygons beside the curves. On phones: map, polygons, curves, tables. */
+.work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: stretch;
+  grid-template-areas: "map info" "polys curves"; }
+.mapbox { grid-area: map; align-self: start; }
+#panel { grid-area: info; }
+#polypanel { grid-area: polys; }
+#curvepanel { grid-area: curves; }
+@media (max-width: 900px) { .work { grid-template-columns: minmax(0, 1fr); grid-template-areas: "map" "polys" "curves" "info"; } }
+
+.mapbox { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+#map { display: block; width: 100%; height: clamp(360px, 62vh, 760px); touch-action: none; cursor: crosshair; }
+@media (max-width: 900px) { #map { height: 62vh; } }
+.zoom { position: absolute; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 4px; }
+.zoom button {
+  width: 32px; height: 32px; font: 600 1rem var(--font-body); color: var(--fg); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
+}
+.mapfoot { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between;
+  padding: 8px 12px; border-top: 1px solid var(--line); }
+.legend { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.legend-title { font-size: 0.8rem; color: var(--muted); }
+#legendbar { width: 240px; max-width: 100%; height: 12px; border-radius: 2px; }
+.legend-ticks { position: relative; height: 14px; width: 240px; max-width: 100%; font: 0.7rem var(--font-data); color: var(--muted); }
+.legend-ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.readout { font: 0.78rem var(--font-data); color: var(--muted); min-height: 1.2em; }
+.toggle { display: inline-flex; gap: 6px; align-items: center; font-size: 0.82rem; color: var(--muted); }
+.status { position: absolute; left: 12px; top: 12px; font: 0.78rem var(--font-data); color: var(--muted);
+  background: var(--surface); padding: 2px 6px; border-radius: 4px; }
+
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px 16px;
+  display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+#cell { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.cellhead { display: flex; flex-direction: column; gap: 2px; }
+.cellhead .meta { font: 0.8rem var(--font-data); color: var(--muted); }
+.viewctl { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.block { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.seasonkey { display: flex; flex-wrap: wrap; gap: 4px 14px; font: 0.78rem var(--font-data); color: var(--muted); }
+.seasonkey i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+canvas.chart { display: block; width: 100%; }
+#curvepanel canvas.chart { cursor: pointer; }
+.strip { margin: 4px 0 0; display: flex; flex-direction: column; gap: 6px; min-width: 0;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px 12px; }
+.strip figcaption { font: 600 0.85rem var(--font-body); color: var(--fg); }
+.strip figcaption span { font-weight: 400; color: var(--muted); }
+.classkey { display: flex; flex-wrap: wrap; gap: 3px 12px; font-size: 0.74rem; color: var(--muted); }
+.classkey i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
+.tablewrap { overflow-x: auto; }
+.tablewrap.tall { max-height: 312px; overflow: auto; }
+.tablewrap.tall thead th { position: sticky; top: 0; background: var(--surface); z-index: 1; }
+tr.picked td { background: var(--chip); }
+table { border-collapse: collapse; width: 100%; font-size: 0.8rem; }
+th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { font-weight: 600; color: var(--muted); font-size: 0.74rem; }
+td { font-family: var(--font-data); }
+.note { font-size: 0.78rem; color: var(--muted); margin: 0; max-width: 70ch; }
+.empty { color: var(--muted); padding: 30px 0; }
+.polyhead { display: flex; flex-direction: column; gap: 2px; }
+.polyhead .meta { font: 0.8rem var(--font-data); color: var(--muted); }
+.polybox { position: relative; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+#polymap { display: block; width: 100%; touch-action: none; cursor: grab; }
+#polystrip { cursor: pointer; }
+.polyread { font: 0.78rem var(--font-data); color: var(--fg); min-height: 1.2em; }
+.polytable { max-height: 260px; overflow: auto; }
+.polytable tbody tr { cursor: pointer; }
+.polytable tbody tr[aria-selected="true"] td { background: var(--chip); }
+.polytable i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 6px; }
+details summary { cursor: pointer; font-size: 0.82rem; color: var(--muted); }
+/* season picker: a drop-down checklist shared by the cell summary and the daily signatures */
+.seasonslot { display: flex; }
+.seasonpick { position: relative; }
+.seasonpick summary { list-style: none; font: 500 0.85rem var(--font-body); color: var(--fg); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 6px; padding: 6px 30px 6px 10px; position: relative; }
+.seasonpick summary::-webkit-details-marker { display: none; }
+.seasonpick summary::after { content: ""; position: absolute; right: 11px; top: 50%; width: 6px; height: 6px;
+  border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: translateY(-70%) rotate(45deg); }
+.seasonpick summary .lab { color: var(--muted); font-weight: 400; margin-right: 6px; }
+.pickpanel { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; width: 440px; max-width: calc(100vw - 48px);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15); display: flex; flex-direction: column; gap: 8px; }
+.pickgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); gap: 0 8px; }
+.pickgrid label { display: flex; gap: 6px; align-items: center; font: 0.8rem var(--font-data); padding: 4px 2px; cursor: pointer; white-space: nowrap; }
+.pickgrid input { margin: 0; accent-color: var(--accent); }
+.pickgrid i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; }
+.pickpanel .note { font-size: 0.74rem; }
+@media (max-width: 600px) {   /* phones: the list opens in the page flow, full width */
+  .seasonpick { flex: 1; }
+  .pickpanel { position: static; width: auto; max-width: none; margin-top: 4px; box-shadow: none; }
+}
+/* animation: controls above the map; the player and the area chart inside the map box */
+.animctl { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+@media (max-width: 600px) {   /* phones: the four mode buttons wrap two by two */
+  #groups { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+  #groups button { border-bottom: 1px solid var(--line); }
+  #groups button:nth-child(2n) { border-right: 0; }
+  #groups button:nth-last-child(-n+2) { border-bottom: 0; }
+}
+.animctl[hidden], .player[hidden], .areabox[hidden], .classkey[hidden], .seg button[hidden] { display: none; }
+.animctl button.small { font: 500 0.8rem var(--font-body); color: var(--fg); background: var(--chip); border: 1px solid var(--line);
+  border-radius: 6px; padding: 5px 9px; cursor: pointer; }
+.player { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--line); }
+#animplay { font: 600 0.85rem var(--font-body); color: var(--surface); background: var(--accent); border: 0; border-radius: 6px;
+  padding: 6px 12px; cursor: pointer; min-width: 70px; }
+.player input[type=range] { flex: 1 1 200px; min-width: 140px; accent-color: var(--accent); margin: 0; }
+.animdate { font: 500 0.85rem var(--font-data); white-space: nowrap; }
+.areabox { padding: 10px 12px 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.areabox h3 span { text-transform: none; letter-spacing: normal; font-weight: 400; }
+#areachart { cursor: pointer; touch-action: none; }
+.swatch-blank { background: var(--surface) !important; outline: 1px solid var(--line); outline-offset: -1px; }
+/* references (IEEE style, numbered [n]) */
+.refs { margin-top: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px 16px;
+  display: flex; flex-direction: column; gap: 8px; }
+.refs ol { margin: 0; padding: 0; list-style: none; counter-reset: ref; display: flex; flex-direction: column; gap: 6px; }
+.refs li { counter-increment: ref; position: relative; padding-left: 38px; font-size: 0.8rem; line-height: 1.45; overflow-wrap: anywhere; }
+.refs li::before { content: "[" counter(ref) "]"; position: absolute; left: 0; color: var(--muted); font-family: var(--font-data); }
+.refs a, a.cite { color: var(--accent); }
+.refs li:target { background: var(--chip); border-radius: 4px; }
+/* explanations of terms: dotted underline, a box on hover (mouse), tap (touch) or focus (keyboard) */
+.term { text-decoration: underline dotted color-mix(in srgb, currentColor 55%, transparent); text-underline-offset: 3px; cursor: help; }
+.term:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 2px; }
+#tip { position: fixed; z-index: 20; max-width: min(340px, calc(100vw - 24px)); background: var(--surface); color: var(--fg);
+  border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  font: 400 0.8rem/1.45 var(--font-body); text-transform: none; letter-spacing: normal; white-space: normal; text-align: left;
+  pointer-events: none; }
+#tip b { display: block; font: 600 0.84rem var(--font-body); margin-bottom: 3px; }
+#tip p { margin: 0; }
+#tip p + p { margin-top: 5px; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<header class="top">
+  <h1>Ice Season Explorer</h1>
+  <p>CIS weekly regional charts <a class="cite" href="#ref-1">[1]</a>, Sep 2010 – Aug 2026 (16 ice seasons), 5 km cells. Pick a map layer, then tap a cell to see its seasons.</p>
+</header>
+
+<div class="controls" role="group" aria-label="Map layer">
+  <div class="seg" id="groups">
+    <button type="button" data-group="timing" data-term="g_timing" aria-pressed="true">Seasonal timing</button>
+    <button type="button" data-group="twdtw" data-term="g_twdtw" aria-pressed="false">Season to season</button>
+    <button type="button" data-group="consistency" data-term="g_consistency" aria-pressed="false">Consistency</button>
+    <button type="button" data-group="animation" data-term="g_animation" aria-pressed="false" id="animgroup" hidden>Animation</button>
+  </div>
+  <select id="metric" aria-label="Layer"></select>
+  <label class="pick" id="periodbox" hidden><span id="periodlabel">Season</span> <select id="period"></select></label>
+  <div class="animctl" id="animctl" hidden>
+    <select id="animvar" aria-label="Variable shown in the animation">
+      <option value="sic">SIC</option><option value="sod">SOD (dominant class)</option><option value="floe">FLOE (dominant class)</option>
+    </select>
+    <div class="seg" id="animstep" role="group" aria-label="Time step">
+      <button type="button" data-step="weekly" data-term="anim_weekly" aria-pressed="true">Weekly</button>
+      <button type="button" data-step="daily" data-term="anim_daily" aria-pressed="false">Daily</button>
+    </div>
+    <label class="pick"><span class="term" data-term="season" tabindex="0">Seasons</span> <select id="animfrom" aria-label="First season"></select> to <select id="animto" aria-label="Last season"></select></label>
+    <label class="pick"><span class="term" data-term="anim_area" tabindex="0">Area</span> <select id="animarea"><option value="all">Whole area</option></select></label>
+    <button type="button" class="small" id="animview" hidden></button>
+  </div>
+</div>
+
+<div class="work">
+  <section class="mapbox" aria-label="Map">
+    <canvas id="map" tabindex="0" aria-label="Map of the selected layer; tap a cell to open its signature"></canvas>
+    <div class="status" id="status">Loading…</div>
+    <div class="zoom">
+      <button type="button" id="zin" aria-label="Zoom in">+</button>
+      <button type="button" id="zout" aria-label="Zoom out">−</button>
+      <button type="button" id="zfit" aria-label="Fit map">⤢</button>
+    </div>
+    <div class="player" id="player" hidden>
+      <button type="button" id="animplay" aria-pressed="false">Play</button>
+      <input type="range" id="animslider" min="0" max="0" value="0" aria-label="Frame (date)">
+      <span class="animdate" id="animdate"></span>
+      <label class="pick"><span class="term" data-term="anim_speed" tabindex="0">Speed</span> <select id="animspeed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+    </div>
+    <div class="mapfoot">
+      <div class="legend">
+        <div class="legend-title"><span id="legendtitle" class="term" tabindex="0"></span></div>
+        <canvas id="legendbar" width="240" height="12"></canvas>
+        <div class="legend-ticks" id="legendticks"></div>
+        <div class="classkey" id="legendclasses" hidden></div>
+      </div>
+      <label class="toggle"><input type="checkbox" id="coast" checked> <span class="term" data-term="land" tabindex="0">Land</span></label>
+      <label class="toggle"><input type="checkbox" id="names" checked> <span class="term" data-term="names" tabindex="0">Names</span></label>
+      <div class="readout" id="readout">Hover or tap the map</div>
+    </div>
+    <div class="areabox" id="areabox" hidden>
+      <h3 id="areatitle"></h3>
+      <div class="classkey" id="areakey"></div>
+      <canvas class="chart" id="areachart" aria-label="The shown variable over the area, frame by frame; click or drag to go to a date"></canvas>
+    </div>
+  </section>
+
+  <section class="panel" id="polypanel" aria-label="Chart polygons behind the daily signatures">
+    <div class="polyhead">
+      <h2><span class="term" data-term="polygons" tabindex="0">Chart polygons</span> behind the <span class="term" data-term="signature" tabindex="0">daily signatures</span></h2>
+      <div class="meta" id="polymeta">Tap a cell on the map to see its polygons.</div>
+    </div>
+    <label class="pick">Season <select id="polyseason" aria-label="Season of the polygons and the highlighted daily signature"></select></label>
+    <div id="polybody" hidden>
+      <div class="block">
+        <div class="polybox">
+          <canvas id="polymap" tabindex="0" aria-label="Chart polygons of the selected cell and season; drag to pan, scroll or pinch to zoom, tap a polygon to pick it"></canvas>
+          <div class="status" id="polystatus" hidden></div>
+          <div class="zoom">
+            <button type="button" id="pzin" aria-label="Zoom polygons in">+</button>
+            <button type="button" id="pzout" aria-label="Zoom polygons out">−</button>
+            <button type="button" id="pzfit" aria-label="Fit polygons">⤢</button>
+          </div>
+        </div>
+        <canvas class="chart" id="polystrip" aria-label="Weekly charts of the season, coloured as the polygons; hover or tap a week to pick its polygons"></canvas>
+        <div class="polyread" id="polyread"></div>
+        <details>
+          <summary>List of polygons</summary>
+          <div class="tablewrap polytable"><table>
+            <thead><tr><th><span class="term" data-term="chart_date" tabindex="0">Chart date</span></th><th><span class="term" data-term="region" tabindex="0">Regional chart</span></th><th><span class="term" data-term="share_cell" tabindex="0">Share of cell</span></th><th><span class="term" data-term="sic" tabindex="0">SIC</span></th><th><span class="term" data-term="dom_sod" tabindex="0">Dominant SOD</span></th></tr></thead>
+            <tbody id="polyrows"></tbody>
+          </table></div>
+        </details>
+        <p class="note" id="polynote"></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="curvepanel" aria-label="Daily signatures">
+    <div class="polyhead">
+      <h2><span class="term" data-term="signature" tabindex="0">Daily signatures</span></h2>
+      <div class="meta" id="curvemeta">Tap a cell on the map to see its daily signatures.</div>
+    </div>
+    <div class="seasonslot"></div>
+    <div id="curvebody"></div>
+    <p class="note">Click a time on a chart to pick that week of the season picked above the polygons (on a year × season plot, the row picks the season). Click the week again to clear it.</p>
+  </section>
+
+  <section class="panel" id="panel" aria-live="polite">
+    <div id="cell"><div class="cellhead"><h2>Cell summary</h2><div class="meta">Tap a cell on the map to see its seasons.</div></div></div>
+  </section>
+</div>
+
+
+<section class="refs" id="refs" aria-label="References">
+  <h2>References</h2>
+  <p class="note">Numbers in brackets in the explanations (hover a dotted-underlined word) point here. Definitions without a reference are this project's own choices.</p>
+  <ol>
+    <li id="ref-1">Canadian Ice Service, "Canadian Ice Service Arctic regional sea ice charts in SIGRID-3 format, Version 2 (G02171)," National Snow and Ice Data Center, Boulder, CO, USA, 2026, doi: <a href="https://doi.org/10.7265/9nbn-6a46">10.7265/9nbn-6a46</a>.</li>
+    <li id="ref-2">JCOMM Expert Team on Sea Ice, "SIGRID-3: A vector archive format for sea ice charts," World Meteorological Organization, Geneva, Switzerland, JCOMM Tech. Rep. 23, WMO/TD-No. 1214, 2004.</li>
+    <li id="ref-3">J. Buus-Hinkler, T. Wulf, A. R. Stokholm, A. Korosov, R. Saldo, L. T. Pedersen, D. Arthurs, R. Solberg, N. Longépé, and M. B. Kreiner, "AI4Arctic sea ice challenge dataset," Technical University of Denmark, 2022.</li>
+    <li id="ref-4">A. Stokholm <i>et al.</i>, "The AutoICE challenge," <i>The Cryosphere</i>, vol. 18, pp. 3471–3494, 2024.</li>
+    <li id="ref-5">World Meteorological Organization, "WMO sea-ice nomenclature, Volume I: Terminology and codes," WMO, Geneva, Switzerland, WMO-No. 259, Mar. 2014.</li>
+    <li id="ref-6">E. A. Nadaraya, "On estimating regression," <i>Theory Probab. Appl.</i>, vol. 9, no. 1, pp. 141–142, 1964.</li>
+    <li id="ref-7">G. S. Watson, "Smooth regression analysis," <i>Sankhyā: Indian J. Statist., Ser. A</i>, vol. 26, no. 4, pp. 359–372, 1964.</li>
+    <li id="ref-8">A. S. Gagnon and W. A. Gough, "Trends in the dates of ice freeze-up and breakup over Hudson Bay, Canada," <i>Arctic</i>, vol. 58, no. 4, pp. 370–382, 2005.</li>
+    <li id="ref-9">J. B. T. Scott and G. J. Marshall, "A step-change in the date of sea-ice breakup in western Hudson Bay," <i>Arctic</i>, vol. 63, no. 2, pp. 155–164, 2010.</li>
+    <li id="ref-10">V. Maus, G. Câmara, R. Cartaxo, A. Sanchez, F. M. Ramos, and G. R. de Queiroz, "A time-weighted dynamic time warping method for land-use and land-cover mapping," <i>IEEE J. Sel. Topics Appl. Earth Observ. Remote Sens.</i>, vol. 9, no. 8, pp. 3729–3739, 2016, doi: <a href="https://doi.org/10.1109/JSTARS.2016.2517118">10.1109/JSTARS.2016.2517118</a>.</li>
+    <li id="ref-11">A. Tivy <i>et al.</i>, "Trends and variability in summer sea ice cover in the Canadian Arctic based on the Canadian Ice Service Digital Archive, 1960–2008 and 1968–2008," <i>J. Geophys. Res. Oceans</i>, vol. 116, Art. no. C03007, 2011.</li>
+    <li id="ref-12">Natural Earth, "1:10m physical vectors: Land." [Online]. Available: <a href="https://www.naturalearthdata.com">https://www.naturalearthdata.com</a></li>
+  </ol>
+</section>
+
+<script>
+"use strict";
+const DATA = "data/";
+// Season colours: an ordered hue sweep at one lightness (oldest blue -> newest orange) over the seasons
+// shown in the cell summary and daily signatures. With many seasons shown the season picked above the
+// polygons is drawn on top and the others are faded.
+let SEASON_COLORS = {};
+let shown = new Set();              // seasons shown in the cell summary and the daily signatures
+const shownList = () => M.seasons.filter((s) => shown.has(s));
+const FEW = 6;                      // up to this many shown seasons: a key per season, lines not faded
+const OW_SIC = 10;                  // open water: SIC below one tenth (WMO)
+const MIN_VALID_DAYS = 330;         // as seasonal.MIN_VALID_DAYS: timing needs a curve on this many days
+function oklchHex(L, C, h) {
+  const a = C * Math.cos((h * Math.PI) / 180), b = C * Math.sin((h * Math.PI) / 180);
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3,
+    s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const lin = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
+  return "#" + lin.map((v) => {
+    const g = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.max(v, 0) ** (1 / 2.4) - 0.055;
+    return Math.round(Math.min(1, Math.max(0, g)) * 255).toString(16).padStart(2, "0");
+  }).join("");
+}
+function setSeasonColors(seasons) {
+  const n = Math.max(1, seasons.length - 1);
+  SEASON_COLORS = Object.fromEntries(seasons.map((s, k) => [s, oklchHex(0.62, 0.13, 255 - (225 * k) / n)]));
+}
+const SEQ = ["#cde2fb", "#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95", "#0d366b"];
+const DIV = ["#1c5cab", "#86b6ef", "#f0efec", "#f4a58a", "#c0392b"];
+const WATER = "#cde2fb";
+const RAMP5 = ["#86b6ef", "#5598e7", "#2a78d6", "#1c5cab", "#104281"];
+const SIC_RAMP = [WATER, "#86b6ef", "#2a78d6", "#104281"];
+const NONE_COLOR = "#b5b4af", FAST_COLOR = "#9ad7bd", BERG_COLOR = "#eb6834";
+// SOD shown in five classes: tile vars sod_frac_0..5 + none, grouped (new + young, thin + thick first-year)
+const SOD_GROUPS = [[0], [1, 2], [3, 4], [5], [6]];
+const SOD_NAMES = ["open water", "new ice", "first-year ice", "multi-year ice", "no class"];
+const SOD_PAL = [WATER, "#86b6ef", "#2a78d6", "#104281", NONE_COLOR];
+const FLOE_NAMES = ["open water", "cake ice", "small floe", "medium floe", "big floe", "vast floe", "bergs", "fast ice", "no class"];
+const FLOE_PAL = [WATER, ...RAMP5, BERG_COLOR, FAST_COLOR, NONE_COLOR];
+const MONTHS = ["Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug"];
+const MONTH_START = [0, 30, 61, 91, 122, 153, 181, 212, 242, 273, 303, 334];
+const SEASON_LEN = 365;
+
+let M = null;                       // manifest
+const layerCache = new Map();       // id -> Float32Array over the frame (NaN = none)
+const tileCache = new Map();        // key -> parsed tile
+let land = null;                    // Uint8Array mask
+let current = { group: "timing", metric: null, layer: null };
+let selected = null;                // {row, col}
+const view = { scale: 1, ox: 0, oy: 0 };
+
+const $ = (id) => document.getElementById(id);
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+/* ---------- data loading ---------- */
+async function fetchBytes(path) {
+  const r = await fetch(DATA + path);
+  if (!r.ok) throw new Error(`${path}: ${r.status}`);
+  let buf;
+  if (path.endsWith(".txt")) {               // gzip stored as base64 text
+    const s = atob((await r.text()).trim());
+    buf = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) buf[i] = s.charCodeAt(i);
+  } else {
+    buf = new Uint8Array(await r.arrayBuffer());
+  }
+  if (buf[0] === 0x1f && buf[1] === 0x8b) {   // still gzip (server did not decode it)
+    const ds = new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip")));
+    return await ds.arrayBuffer();
+  }
+  return buf.buffer;
+}
+
+async function getLayer(id) {
+  if (layerCache.has(id)) return layerCache.get(id);
+  const L = M.layers.find((l) => l.id === id);
+  const buf = await fetchBytes(`layers/${id}${M.ext || ".txt"}`);
+  if (M.layer_dtype === "float32") { const f = new Float32Array(buf); layerCache.set(id, f); return f; }   // --full build
+  const q = new Uint16Array(buf);
+  const out = new Float32Array(q.length);
+  const span = (L.hi - L.lo) || 1;
+  for (let i = 0; i < q.length; i++) out[i] = q[i] === 65535 ? NaN : L.lo + (q[i] / 65534) * span;
+  layerCache.set(id, out);
+  return out;
+}
+
+async function getTile(key) {
+  if (tileCache.has(key)) return tileCache.get(key);
+  const buf = await fetchBytes(`tiles/${key}${M.ext || ".txt"}`);
+  const n = new Uint32Array(buf, 0, 1)[0];
+  const local = new Uint16Array(buf, 4, n);
+  let off = 4 + 2 * n;
+  const nm = M.metric_names.length;
+  let metrics;
+  if (M.metric_dtype === "float32") {   // --full build: float32, NaN = none (copied: the offset may not be 4-byte aligned)
+    metrics = new Float32Array(buf.slice(off, off + 4 * nm * n));
+    off += 4 * nm * n;
+  } else {                              // int16 value * scale
+    const q = new Int16Array(buf, off, nm * n);
+    metrics = new Float32Array(nm * n);
+    for (let k = 0; k < nm; k++) {
+      const sc = M.metric_scale[k];
+      for (let i = 0; i < n; i++) { const v = q[k * n + i]; metrics[k * n + i] = v === M.metric_none ? NaN : v / sc; }
+    }
+    off += 2 * nm * n;
+  }
+  const nw = M.weeks.dates.length;
+  const data = M.weekly === "polygons" ? null : new Uint8Array(buf, off, M.tile_vars.length * nw * n);
+  const index = new Map();
+  for (let i = 0; i < n; i++) index.set(local[i], i);
+  const t = { n, index, metrics, data, nw };
+  tileCache.set(key, t);
+  return t;
+}
+
+/* ---------- projection (EPSG:3413, polar stereographic north, lat_ts 70, lon_0 -45, WGS84) ---------- */
+const A = 6378137, E = 0.0818191908426215, LAT_TS = 70 * Math.PI / 180, LON0 = -45 * Math.PI / 180;
+const tFn = (phi) => Math.tan(Math.PI / 4 - phi / 2) / Math.pow((1 - E * Math.sin(phi)) / (1 + E * Math.sin(phi)), E / 2);
+const MC = Math.cos(LAT_TS) / Math.sqrt(1 - E * E * Math.sin(LAT_TS) ** 2), TC = tFn(LAT_TS);
+function toXY(lon, lat) {
+  const rho = A * MC * tFn(lat * Math.PI / 180) / TC, d = lon * Math.PI / 180 - LON0;
+  return [rho * Math.sin(d), -rho * Math.cos(d)];
+}
+function toLonLat(x, y) {
+  const rho = Math.hypot(x, y), t = rho * TC / (A * MC);
+  let phi = Math.PI / 2 - 2 * Math.atan(t);
+  for (let i = 0; i < 8; i++) phi = Math.PI / 2 - 2 * Math.atan(t * Math.pow((1 - E * Math.sin(phi)) / (1 + E * Math.sin(phi)), E / 2));
+  let lon = (LON0 + Math.atan2(x, -y)) * 180 / Math.PI;
+  if (lon < -180) lon += 360;
+  if (lon > 180) lon -= 360;
+  return [lon, phi * 180 / Math.PI];
+}
+// frame pixel (col, row; 0 = edge of the first frame cell) <-> EPSG:3413 metres
+const frameToXY = (c, r) => [M.grid.x_min + (M.frame.c0 + c) * M.grid.res, M.grid.y_max - (M.frame.r0 + r) * M.grid.res];
+const xyToFrame = (x, y) => [(x - M.grid.x_min) / M.grid.res - M.frame.c0, (M.grid.y_max - y) / M.grid.res - M.frame.r0];
+const fmtLL = (lon, lat) => `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? "N" : "S"} ${Math.abs(lon).toFixed(2)}°${lon < 0 ? "W" : "E"}`;
+
+/* ---------- colours and formats ---------- */
+function hexRgb(h) { const v = parseInt(h.slice(1), 16); return [(v >> 16) & 255, (v >> 8) & 255, v & 255]; }
+function ramp(stops, t) {
+  t = Math.min(1, Math.max(0, t));
+  const x = t * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(x)), f = x - i;
+  const a = hexRgb(stops[i]), b = hexRgb(stops[i + 1]);
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+}
+function blend(rgb, w, bg) { return [bg[0] + (rgb[0] - bg[0]) * w, bg[1] + (rgb[1] - bg[1]) * w, bg[2] + (rgb[2] - bg[2]) * w]; }
+function dayLabel(d) {
+  const dt = new Date(Date.UTC(2001, 8, 1) + Math.round(d) * 86400000);
+  return `${dt.getUTCDate()} ${MONTHS[(dt.getUTCMonth() + 4) % 12]}`;
+}
+function fmtValue(L, v) {
+  if (!Number.isFinite(v)) return "no value";
+  if (L.kind === "day") return dayLabel(v);
+  if (L.unit === "share") return `${Math.round(v * 100)} %`;
+  if (L.unit === "%") return `${v.toFixed(0)} %`;
+  if (L.unit === "days") return `${v > 0 && L.cmap === "div" ? "+" : ""}${v.toFixed(0)} d`;
+  return v.toFixed(3);
+}
+
+/* ---------- map ---------- */
+const mapCanvas = $("map");
+const mctx = mapCanvas.getContext("2d");
+let layerImg = null, landImg = null;
+let gratCache = null;
+
+function buildLayerImage(values, L) {
+  const { nrows, ncols } = M.frame;
+  const c = document.createElement("canvas");
+  c.width = ncols; c.height = nrows;
+  const ctx = c.getContext("2d");
+  const img = ctx.createImageData(ncols, nrows);
+  const stops = L.cmap === "div" ? DIV : SEQ;
+  const lut = [];
+  for (let k = 0; k < 256; k++) lut.push(ramp(stops, k / 255));
+  const span = (L.vmax - L.vmin) || 1;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (Number.isNaN(v)) continue;
+    const k = Math.round(Math.min(1, Math.max(0, (v - L.vmin) / span)) * 255);
+    const p = lut[k];
+    img.data[4 * i] = p[0]; img.data[4 * i + 1] = p[1]; img.data[4 * i + 2] = p[2]; img.data[4 * i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
+function buildLandImage() {
+  if (!land) return null;
+  const s = M.land_sub, p = M.land_pad || 0, w = (M.frame.ncols + 2 * p) * s, h = (M.frame.nrows + 2 * p) * s;
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const ctx = c.getContext("2d");
+  const img = ctx.createImageData(w, h);
+  const fill = hexRgb(css("--land"));
+  for (let i = 0; i < land.length; i++) {
+    if (!land[i]) continue;
+    img.data[4 * i] = fill[0]; img.data[4 * i + 1] = fill[1]; img.data[4 * i + 2] = fill[2]; img.data[4 * i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
+function graticule() {
+  if (gratCache) return gratCache;
+  const lines = [];
+  for (let lat = 50; lat <= 85; lat += 5) {
+    const pts = [];
+    for (let lon = -180; lon <= 180; lon += 2) pts.push(xyToFrame(...toXY(lon, lat)));
+    lines.push({ pts, label: `${lat}°N`, lat });
+  }
+  for (let lon = -180; lon < 180; lon += 30) {
+    const pts = [];
+    for (let lat = 45; lat <= 88; lat += 1) pts.push(xyToFrame(...toXY(lon, lat)));
+    lines.push({ pts });
+  }
+  gratCache = lines;
+  return lines;
+}
+
+function resizeMap() {
+  const dpr = window.devicePixelRatio || 1;
+  const r = mapCanvas.getBoundingClientRect();
+  mapCanvas.width = Math.round(r.width * dpr);
+  mapCanvas.height = Math.round(r.height * dpr);
+}
+
+function fitView() {
+  const r = mapCanvas.getBoundingClientRect();
+  const s = Math.min(r.width / M.frame.ncols, r.height / M.frame.nrows) * 0.97;
+  view.scale = s;
+  view.ox = (r.width - M.frame.ncols * s) / 2;
+  view.oy = (r.height - M.frame.nrows * s) / 2;
+}
+
+function drawMap() {
+  if (!M) return;
+  const dpr = window.devicePixelRatio || 1;
+  const r = mapCanvas.getBoundingClientRect();
+  mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  mctx.fillStyle = css("--surface");
+  mctx.fillRect(0, 0, r.width, r.height);
+  mctx.imageSmoothingEnabled = false;
+  const w = M.frame.ncols * view.scale, h = M.frame.nrows * view.scale;
+  if (landImg && $("coast").checked) {
+    const p = (M.land_pad || 0) * view.scale;
+    mctx.drawImage(landImg, view.ox - p, view.oy - p, w + 2 * p, h + 2 * p);
+  }
+  if (layerImg) mctx.drawImage(layerImg, view.ox, view.oy, w, h);
+  // graticule
+  mctx.strokeStyle = css("--line");
+  mctx.lineWidth = 0.8;
+  mctx.fillStyle = css("--muted");
+  mctx.font = `10px ${css("--font-data")}`;
+  for (const g of graticule()) {
+    mctx.beginPath();
+    g.pts.forEach(([c, rr], i) => {
+      const x = view.ox + c * view.scale, y = view.oy + rr * view.scale;
+      i ? mctx.lineTo(x, y) : mctx.moveTo(x, y);
+    });
+    mctx.stroke();
+    if (g.label) {
+      const [c, rr] = xyToFrame(...toXY(-100, g.lat));
+      const x = view.ox + c * view.scale, y = view.oy + rr * view.scale;
+      if (x > 0 && x < r.width && y > 0 && y < r.height) mctx.fillText(g.label, x + 3, y - 3);
+    }
+  }
+  if ($("names").checked) drawNames(r.width, r.height);
+  if (current.group === "animation" && isRectArea() && anim.rect) {   // the area of the chart below
+    const [a, b, c, d] = anim.rect;
+    mctx.setLineDash([5, 4]); mctx.strokeStyle = css("--fg"); mctx.lineWidth = 1.2;
+    mctx.strokeRect(view.ox + a * view.scale, view.oy + b * view.scale, (c - a) * view.scale, (d - b) * view.scale);
+    mctx.setLineDash([]);
+  }
+  // selected cell
+  if (selected) {
+    const x = view.ox + (selected.col - M.frame.c0) * view.scale, y = view.oy + (selected.row - M.frame.r0) * view.scale;
+    const s = Math.max(view.scale, 8);
+    mctx.strokeStyle = css("--accent"); mctx.lineWidth = 2.5;
+    mctx.strokeRect(x + view.scale / 2 - s / 2 - 2, y + view.scale / 2 - s / 2 - 2, s + 4, s + 4);
+  }
+}
+
+// Names of seas, bays and straits at a fixed text size. A name shows when its anchor point is in view;
+// larger areas first, and a name that would overlap one already drawn is left out.
+const OCEAN_NAMES = [   // [name, lon, lat, rank 1-3]; anchors checked to lie on charted water
+  ["Hudson Bay", -85.5, 60.0, 1], ["Baffin Bay", -66.0, 73.0, 1], ["Labrador Sea", -57.5, 57.5, 1], ["Beaufort Sea", -138.0, 71.5, 1],
+  ["Davis Strait", -58.5, 66.5, 1], ["Arctic Ocean", -120.0, 81.0, 1],
+  ["Hudson Strait", -71.0, 62.0, 2], ["Foxe Basin", -78.5, 66.8, 2], ["James Bay", -80.8, 53.0, 2], ["Ungava Bay", -67.5, 59.5, 2],
+  ["Amundsen Gulf", -124.0, 70.5, 2], ["Lancaster Sound", -84.0, 74.3, 2], ["Gulf of Boothia", -91.0, 70.3, 2],
+  ["Viscount Melville Sound", -107.0, 74.3, 2], ["M'Clure Strait", -118.5, 74.8, 2], ["Nares Strait", -70.0, 80.0, 2],
+  ["Lincoln Sea", -58.0, 83.0, 2], ["Queen Maud Gulf", -100.5, 68.3, 2], ["Coronation Gulf", -112.0, 68.2, 3],
+  ["M'Clintock Channel", -102.5, 71.5, 3], ["Prince Regent Inlet", -90.5, 72.8, 3], ["Jones Sound", -86.0, 76.0, 3],
+  ["Barrow Strait", -95.0, 74.4, 3], ["Cumberland Sound", -66.0, 65.5, 3], ["Frobisher Bay", -66.5, 62.8, 3],
+  ["Kane Basin", -69.0, 79.5, 3], ["Smith Sound", -73.0, 78.2, 3], ["Peel Sound", -96.5, 73.0, 3],
+  ["Dolphin and Union Strait", -115.5, 69.0, 3], ["Victoria Strait", -100.5, 69.3, 3], ["Wellington Channel", -92.5, 75.3, 3],
+  ["Eureka Sound", -86.5, 80.0, 3],
+];
+let namePts = null;   // frame coordinates of the anchors
+function drawNames(W, H) {
+  if (!namePts) namePts = OCEAN_NAMES.map(([n, lon, lat, rank]) => [n, ...xyToFrame(...toXY(lon, lat)), rank]);
+  const placed = [], size = { 1: 13, 2: 11.5, 3: 10.5 };
+  mctx.textAlign = "center"; mctx.textBaseline = "middle"; mctx.lineJoin = "round";
+  for (const [n, c, rr, rank] of namePts) {
+    const x = view.ox + c * view.scale, y = view.oy + rr * view.scale;
+    if (x < 0 || x > W || y < 0 || y > H) continue;   // anchor out of view
+    mctx.font = `italic ${rank === 1 ? 600 : 500} ${size[rank]}px ${css("--font-body")}`;
+    const w = mctx.measureText(n).width, h = size[rank];
+    const box = [x - w / 2 - 3, y - h / 2 - 2, x + w / 2 + 3, y + h / 2 + 2];
+    if (placed.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
+    placed.push(box);
+    mctx.strokeStyle = css("--surface"); mctx.lineWidth = 3; mctx.strokeText(n, x, y);
+    mctx.fillStyle = css("--fg"); mctx.fillText(n, x, y);
+  }
+  mctx.textAlign = "start"; mctx.textBaseline = "alphabetic";
+}
+
+function screenToCell(px, py) {
+  const c = Math.floor((px - view.ox) / view.scale), r = Math.floor((py - view.oy) / view.scale);
+  if (c < 0 || r < 0 || c >= M.frame.ncols || r >= M.frame.nrows) return null;
+  return { row: r + M.frame.r0, col: c + M.frame.c0, i: r * M.frame.ncols + c, fc: c + 0.5, fr: r + 0.5 };
+}
+
+function showReadout(px, py) {
+  if (current.group === "animation") { animReadout(px, py); return; }
+  const cell = screenToCell(px, py);
+  if (!cell) { $("readout").textContent = "Outside the map"; return; }
+  const L = current.layer, vals = layerCache.get(L.id);
+  const [lon, lat] = toLonLat(...frameToXY(cell.fc, cell.fr));
+  const v = vals ? vals[cell.i] : NaN;
+  $("readout").textContent = `${fmtValue(L, v)} · ${fmtLL(lon, lat)}`;
+}
+
+function zoomAt(px, py, k) {
+  const s = Math.min(60, Math.max(0.3, view.scale * k));
+  const f = s / view.scale;
+  view.ox = px - (px - view.ox) * f;
+  view.oy = py - (py - view.oy) * f;
+  view.scale = s;
+  drawMap();
+}
+
+// pointer handling: drag to pan, wheel / pinch to zoom, tap to select
+const pointers = new Map();
+let gesture = null;
+mapCanvas.addEventListener("pointerdown", (e) => {
+  if (boxDown(e)) return;
+  try { mapCanvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
+  pointers.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+  gesture = { moved: 0, start: performance.now(), pinch: pointers.size > 1 ? null : undefined };
+  if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    gesture.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) };
+  }
+});
+mapCanvas.addEventListener("pointermove", (e) => {
+  if (boxMove(e)) return;
+  const p = pointers.get(e.pointerId);
+  if (!p) { if (e.pointerType === "mouse") showReadout(e.offsetX, e.offsetY); return; }
+  const dx = e.offsetX - p.x, dy = e.offsetY - p.y;
+  if (pointers.size === 1) {
+    view.ox += dx; view.oy += dy;
+    if (gesture) gesture.moved += Math.abs(dx) + Math.abs(dy);
+  }
+  p.x = e.offsetX; p.y = e.offsetY;
+  if (pointers.size === 2 && gesture && gesture.pinch) {
+    const [a, b] = [...pointers.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (gesture.pinch.d > 0) zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, d / gesture.pinch.d);
+    gesture.pinch.d = d;
+    gesture.moved += 100;
+  }
+  drawMap();
+});
+function endPointer(e) {
+  if (boxUp(e)) return;
+  const p = pointers.get(e.pointerId);
+  pointers.delete(e.pointerId);
+  if (p && gesture && pointers.size === 0 && gesture.moved < 8) {
+    const cell = screenToCell(e.offsetX, e.offsetY);
+    showReadout(e.offsetX, e.offsetY);
+    if (cell) selectCell(cell.row, cell.col);
+  }
+  if (pointers.size === 0) gesture = null;
+}
+mapCanvas.addEventListener("pointerup", endPointer);
+mapCanvas.addEventListener("pointercancel", (e) => { pointers.delete(e.pointerId); gesture = null; });
+mapCanvas.addEventListener("wheel", (e) => { e.preventDefault(); zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+$("zin").onclick = () => { const r = mapCanvas.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, 1.5); };
+$("zout").onclick = () => { const r = mapCanvas.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, 1 / 1.5); };
+$("zfit").onclick = () => { fitView(); drawMap(); };
+$("coast").onchange = drawMap;
+$("names").onchange = drawMap;
+
+/* ---------- legend ---------- */
+function drawLegend(L) {
+  const c = $("legendbar"), ctx = c.getContext("2d");
+  const stops = L.cmap === "div" ? DIV : SEQ;
+  for (let x = 0; x < c.width; x++) {
+    const p = ramp(stops, x / (c.width - 1));
+    ctx.fillStyle = `rgb(${p[0]},${p[1]},${p[2]})`;
+    ctx.fillRect(x, 0, 1, c.height);
+  }
+  const period = L.period ? (L.period === "mean" ? "mean over seasons" : L.period) : "mean over consecutive seasons";
+  const unit = L.kind === "day" ? "" : L.unit && L.unit !== "share" ? ` (${L.unit})` : "";
+  $("legendtitle").textContent = `${L.label}${unit} · ${period}`;
+  $("legendtitle").dataset.term = `layer:${L.label}`;
+  const ticks = [];
+  if (L.kind === "day") {
+    for (let k = 0; k < 12; k++) if (MONTH_START[k] >= L.vmin && MONTH_START[k] <= L.vmax) ticks.push([MONTH_START[k], `1 ${MONTHS[k]}`]);
+  } else {
+    for (let k = 0; k <= 4; k++) {
+      const v = L.vmin + (L.vmax - L.vmin) * k / 4;
+      ticks.push([v, L.unit === "share" ? `${Math.round(v * 100)}%` : Math.abs(L.vmax - L.vmin) < 2 ? v.toFixed(2) : v.toFixed(0)]);
+    }
+  }
+  const box = $("legendticks");
+  box.innerHTML = "";
+  const span = (L.vmax - L.vmin) || 1;
+  for (const [v, t] of ticks) {
+    const s = document.createElement("span");
+    s.style.left = `${((v - L.vmin) / span) * 100}%`;
+    s.textContent = t;
+    box.appendChild(s);
+  }
+}
+
+/* ---------- layer controls ---------- */
+function metricsFor(group) {
+  const seen = [];
+  for (const l of M.layers) if (l.group === group && !seen.includes(l.label)) seen.push(l.label);
+  return seen;
+}
+function renderControls() {
+  document.querySelectorAll("#groups button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.group === current.group)));
+  const isAnim = current.group === "animation";
+  $("metric").hidden = isAnim;
+  $("animctl").hidden = !isAnim;
+  if (isAnim) { $("periodbox").hidden = true; return; }
+  const sel = $("metric");
+  const labels = metricsFor(current.group);
+  if (!labels.includes(current.metric)) current.metric = labels[0];
+  sel.innerHTML = labels.map((l) => `<option${l === current.metric ? " selected" : ""}>${l}</option>`).join("");
+  const opts = M.layers.filter((l) => l.group === current.group && l.label === current.metric);
+  if (!current.layer || !opts.includes(current.layer)) {
+    current.layer = opts.find((l) => l.period === (current.layer && current.layer.period)) || opts.find((l) => l.period === "mean") || opts[0];
+  }
+  const sel2 = $("period");
+  $("periodbox").hidden = opts.length < 2;
+  $("periodlabel").textContent = current.group === "twdtw" ? "Pair" : "Season";
+  sel2.innerHTML = opts.map((l, k) => `<option value="${k}"${l === current.layer ? " selected" : ""}>${l.period === "mean" ? "mean over seasons" : l.period}</option>`).join("");
+  sel2.onchange = () => { current.layer = opts[Number(sel2.value)]; renderControls(); showLayer(); };
+}
+document.querySelectorAll("#groups button").forEach((b) => (b.onclick = () => {
+  current.group = b.dataset.group; current.metric = null; current.layer = null; renderControls(); showLayer();
+}));
+$("metric").onchange = (e) => { current.metric = e.target.value; current.layer = null; renderControls(); showLayer(); };
+
+async function showLayer() {
+  if (current.group === "animation") { showAnim(); return; }
+  if (anim.on) hideAnim();
+  const L = current.layer;
+  $("status").hidden = false;
+  $("status").textContent = "Loading layer…";
+  try {
+    const vals = await getLayer(L.id);
+    if (current.layer !== L) return;
+    layerImg = buildLayerImage(vals, L);
+    drawLegend(L);
+    $("status").hidden = true;
+    drawMap();
+  } catch (err) {
+    $("status").textContent = `Could not load the layer (${err.message}). Reload the page to try again.`;
+  }
+}
+
+/* ---------- cell signature ---------- */
+function smoothSeason(days, cols, sigmaMin) {
+  // Adaptive Gaussian kernel (seasonal.kernel_weights): sigma = distance to the 2nd nearest
+  // observation, clipped to [sigmaMin, 4 sigmaMin]; fade beyond sigmaMin, blank beyond 3 sigmaMin.
+  const n = days.length, nf = cols.length;
+  const out = cols.map(() => new Float32Array(SEASON_LEN).fill(NaN));
+  const fade = new Float32Array(SEASON_LEN);
+  if (!n) return { out, fade };
+  const d = new Float64Array(n);
+  for (let g = 0; g < SEASON_LEN; g++) {
+    for (let j = 0; j < n; j++) d[j] = Math.abs(g - days[j]);
+    const sorted = Array.from(d).sort((a, b) => a - b);
+    const kth = sorted[Math.min(2, n) - 1], near = sorted[0];
+    if (near > 3 * sigmaMin) continue;
+    const sigma = Math.min(4 * sigmaMin, Math.max(sigmaMin, kth));
+    let wsum = 0;
+    const acc = new Float64Array(nf);
+    for (let j = 0; j < n; j++) {
+      const w = Math.exp(-0.5 * (d[j] / sigma) ** 2);
+      wsum += w;
+      for (let f = 0; f < nf; f++) acc[f] += w * cols[f][j];
+    }
+    for (let f = 0; f < nf; f++) out[f][g] = acc[f] / wsum;
+    fade[g] = near <= sigmaMin ? 1 : Math.exp(-0.5 * ((near - sigmaMin) / sigmaMin) ** 2);
+  }
+  return { out, fade };
+}
+
+// Weekly values of one cell, as get(v, t) -> percent (255 = none) with v: 0 SIC, 1-7 the SOD shares
+// (M.sod_vars), 8-16 the FLOE shares (M.floe_vars).
+function tileWeekly(tile, i) {
+  const nw = tile.nw, n = tile.n, V = M.tile_vars;
+  // an open-water share missing from the tiles is 100 - SIC (build_explorer.py leaves it out)
+  const at = (name) => V.indexOf(name);
+  const idx = [0, ...M.sod_vars.map(at), ...M.floe_vars.map(at)];
+  return (v, t) => (idx[v] < 0 ? (tile.data[t * n + i] === 255 ? 255 : 100 - tile.data[t * n + i])
+    : tile.data[(idx[v] * nw + t) * n + i]);
+}
+function parseAttrs(buf) {
+  const n = new Int32Array(buf, 0, 1)[0], keys = new Int32Array(buf, 4, n);
+  const at = new Map();
+  for (let k = 0; k < n; k++) at.set(keys[k], k);
+  return { n, at, vals: new Uint16Array(buf, 4 + 4 * n, poly.index.attr_vars.length * n) };
+}
+const roundHalfEven = (x) => { const r = Math.round(x); return Math.abs(x % 1) === 0.5 && r % 2 ? r - 1 : r; };
+// The weekly cube's rule (cis_weekly.build_cube) from the cell's chart polygons: per variable the mean
+// over the cell's 1 km cells that have a value, rounded to whole percent (numpy rounds half to even).
+// The polygon tiles hold only weeks the cube kept (enough of the cell charted, the winning region).
+async function polygonWeekly(key, local) {
+  if (!poly.index) poly.index = JSON.parse(new TextDecoder().decode(await fetchBytes("polygons/index.json")));
+  const I = poly.index, ext = I.ext || ".txt", nv = I.attr_vars.length, NONE = I.attr_none, nw = M.weeks.dates.length;
+  const out = new Uint8Array(nv * nw).fill(255);
+  const get = (v, t) => out[v * nw + t];
+  if (!I.tiles.includes(key)) return get;
+  const tile = await loadPolyFile(`tiles/${key}${ext}`, parsePolyTile);
+  const found = [];
+  for (let e = 0; e < tile.n; e++) if (tile.local[e] === local) found.push(e);
+  const files = [...new Set(found.map((e) => `${I.regions[tile.region[e]]}_${M.weeks.season[tile.week[e]]}`))];
+  const attrs = {};
+  await Promise.all(files.map(async (f) => { attrs[f] = await loadPolyFile(`attrs/${f}${ext}`, parseAttrs); }));
+  const sum = new Float64Array(nv * nw), wt = new Float64Array(nv * nw);
+  for (const e of found) {
+    const t = tile.week[e], A = attrs[`${I.regions[tile.region[e]]}_${M.weeks.season[t]}`];
+    const p = A.at.get(t * 65536 + tile.poly[e]), c = tile.count[e];
+    if (p === undefined) continue;
+    for (let v = 0; v < nv; v++) {
+      const x = A.vals[v * A.n + p];
+      if (x !== NONE) { sum[v * nw + t] += c * x; wt[v * nw + t] += c; }
+    }
+  }
+  // stored as SIC % x 100 and shares x 10000, so value / 100 is percent either way
+  for (let j = 0; j < nv * nw; j++) if (wt[j] > 0) out[j] = roundHalfEven(sum[j] / wt[j] / 100);
+  return get;
+}
+
+function cellSeries(get, nw) {
+  const seasons = {};
+  for (const s of M.seasons) seasons[s] = { ts: [], days: [], sic: [], sod: M.sod_vars.map(() => []), floe: M.floe_vars.map(() => []) };
+  for (let t = 0; t < nw; t++) {
+    const sic = get(0, t);
+    if (sic === 255) continue;
+    const s = seasons[M.weeks.season[t]];
+    if (!s) continue;
+    s.ts.push(t);
+    s.days.push(M.weeks.day[t]);
+    s.sic.push(sic);
+    for (let k = 0; k < 7; k++) s.sod[k].push(get(1 + k, t) / 100);
+    for (let k = 0; k < 9; k++) s.floe[k].push(get(8 + k, t) / 100);
+  }
+  // smoothing is linear, so grouping the smoothed shares equals smoothing the grouped shares
+  const addUp = (arrs) => arrs[0].map((_, j) => arrs.reduce((t, a) => t + a[j], 0));
+  const groupSod = (cols) => SOD_GROUPS.map((g) => addUp(g.map((k) => cols[k])));
+  const curves = {};
+  for (const [name, s] of Object.entries(seasons)) {
+    const r = smoothSeason(s.days, [s.sic, ...s.sod, ...s.floe], M.sigma_min);
+    curves[name] = {
+      obsT: s.ts, obsDays: s.days, obsSic: s.sic, obsSod: groupSod(s.sod), obsFloe: s.floe,
+      sic: r.out[0], sod: groupSod(r.out.slice(1, 8)), floe: r.out.slice(8), fade: r.fade,
+    };
+  }
+  return curves;
+}
+
+function metricOf(tile, i, name) {
+  const k = M.metric_names.indexOf(name);
+  return k < 0 ? NaN : tile.metrics[k * tile.n + i];
+}
+
+function setupCanvas(c, h) {
+  const dpr = window.devicePixelRatio || 1, w = c.getBoundingClientRect().width || c.parentElement.clientWidth;
+  c.style.height = `${h}px`;
+  c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+  const ctx = c.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w, h };
+}
+
+function monthAxis(ctx, x0, x1, y, labels = true) {
+  ctx.fillStyle = css("--muted");
+  ctx.font = `10px ${css("--font-data")}`;
+  ctx.textAlign = "center";
+  MONTH_START.forEach((d, k) => {
+    const x = x0 + (d / SEASON_LEN) * (x1 - x0);
+    ctx.fillRect(x, y, 1, 3);
+    if (labels) ctx.fillText(MONTHS[k], x + ((30 / SEASON_LEN) * (x1 - x0)) / 2, y + 13);
+  });
+  ctx.textAlign = "left";
+}
+
+// the picked week on a chart: dashed line at its day, from y0 to y1, with the date above when asked
+function weekLine(ctx, x, y0, y1, w, label) {
+  ctx.setLineDash([6, 4]);
+  for (const [style, width] of [[css("--surface"), 4], [css("--fg"), 1.5]]) {   // a pale edge, to show on dark strips
+    ctx.strokeStyle = style; ctx.lineWidth = width;
+    ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y1); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  if (!label) return;
+  ctx.font = `10px ${css("--font-data")}`;
+  const tw = ctx.measureText(label).width, lx = Math.min(w - tw - 6, Math.max(2, x - tw / 2 - 2));
+  ctx.fillStyle = css("--surface"); ctx.fillRect(lx, 0, tw + 4, 13);
+  ctx.fillStyle = css("--fg"); ctx.fillText(label, lx + 2, 10);
+}
+
+function drawCurves(c, curves, timing, pick) {
+  // One line per season of a 0-100 % series; pick(cv) -> {line, obs, scale} (scale turns shares into %).
+  // With a picked week its season is drawn on top, the others faded, with a dashed line at the week.
+  const { ctx, w, h } = setupCanvas(c, window.innerWidth <= 900 ? 230 : 280);
+  const L = 34, R = w - 8, T = 16, B = h - 22;
+  const X = (d) => L + (d / SEASON_LEN) * (R - L), Y = (v) => B - (v / 100) * (B - T);
+  c._time = { L, R };
+  ctx.strokeStyle = css("--line"); ctx.lineWidth = 1;
+  ctx.fillStyle = css("--muted"); ctx.font = `10px ${css("--font-data")}`;
+  for (const v of [0, 50, 100]) {
+    ctx.beginPath(); ctx.moveTo(L, Y(v)); ctx.lineTo(R, Y(v)); ctx.stroke();
+    ctx.fillText(`${v}`, 6, Y(v) + 3);
+  }
+  monthAxis(ctx, L, R, B + 1);
+  // the season picked in the menu (or of the picked week) is drawn on top; the others are faded
+  const focus = weekSel ? weekSel.season : poly.season, list = shownList();
+  const order = [...list.filter((s) => s !== focus), ...list.filter((s) => s === focus)];
+  for (const s of order) {
+    const cv = curves[s], col = hexRgb(SEASON_COLORS[s] || "#888888");
+    const picked = s === focus, dim = picked ? 1 : list.length <= FEW ? 0.75 : 0.3;
+    const { line, obs, scale } = pick(cv);
+    ctx.fillStyle = `rgba(${col},${(picked ? 0.8 : 0.35) * dim})`;
+    cv.obsDays.forEach((d, j) => { ctx.beginPath(); ctx.arc(X(d), Y(obs[j] * scale), 2, 0, 2 * Math.PI); ctx.fill(); });
+    const segments = (width, style) => {
+      ctx.lineWidth = width;
+      for (let g = 1; g < SEASON_LEN; g++) {
+        const a = line[g - 1] * scale, b = line[g] * scale;
+        if (Number.isNaN(a) || Number.isNaN(b)) continue;
+        ctx.strokeStyle = style(Math.min(cv.fade[g - 1], cv.fade[g]));
+        ctx.beginPath(); ctx.moveTo(X(g - 1), Y(a)); ctx.lineTo(X(g), Y(b)); ctx.stroke();
+      }
+    };
+    if (picked) segments(6, () => css("--surface"));
+    segments(picked ? 3 : 2, (f) => `rgba(${col},${f * dim})`);
+    for (const [key, dash] of [["freeze_up", []], ["break_up", [3, 2]]]) {
+      const v = timing[s][key];
+      if (!picked || !Number.isFinite(v)) continue;   // freeze-up / break-up of the picked season only
+      ctx.strokeStyle = `rgba(${col},${0.85 * dim})`; ctx.lineWidth = 1; ctx.setLineDash(dash);
+      ctx.beginPath(); ctx.moveTo(X(v), T); ctx.lineTo(X(v), B); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+  if (weekSel) {
+    const x = X(weekSel.day);
+    weekLine(ctx, x, T, B, w, M.weeks.dates[weekSel.t]);
+    const cv = curves[weekSel.season], j = shown.has(weekSel.season) ? cv.obsT.indexOf(weekSel.t) : -1;
+    if (j >= 0) {   // the week's chart value, on top
+      const y = Y(pick(cv).obs[j] * pick(cv).scale);
+      ctx.fillStyle = SEASON_COLORS[weekSel.season]; ctx.strokeStyle = css("--surface"); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(x, y, 5, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+    }
+  }
+}
+
+function drawStrips(c, curves, kind) {
+  const list = shownList(), ns = list.length, rowH = 15, gap = 2, top = 15;
+  const { ctx, w, h } = setupCanvas(c, top + ns * (rowH + gap) + 18);
+  const L = 58, R = w - 8;
+  const bg = hexRgb(css("--surface"));
+  const pal = (kind === "sod" ? SOD_PAL : FLOE_PAL).map(hexRgb);
+  const cols = Math.max(1, Math.round(R - L));
+  c._time = { L, R: L + cols, top, rowH: rowH + gap, ns, list };
+  ctx.font = `10px ${css("--font-data")}`;
+  list.forEach((s, r) => {
+    const cv = curves[s], y = top + r * (rowH + gap);
+    ctx.fillStyle = css("--muted");
+    ctx.fillText(s, 0, y + rowH - 4);
+    for (let x = 0; x < cols; x++) {
+      const g = Math.min(SEASON_LEN - 1, Math.floor((x / cols) * SEASON_LEN));
+      let rgb = null;
+      if (kind === "sic") {
+        if (!Number.isNaN(cv.sic[g])) rgb = blend(ramp(SIC_RAMP, cv.sic[g] / 100), cv.fade[g], bg);
+      } else {
+        const sh = cv[kind];
+        if (!Number.isNaN(sh[0][g])) {
+          let best = 0;
+          for (let k = 1; k < sh.length; k++) if (sh[k][g] > sh[best][g]) best = k;
+          rgb = blend(pal[best], cv.fade[g] * (0.45 + 0.55 * sh[best][g]), bg);
+        }
+      }
+      ctx.fillStyle = rgb ? `rgb(${rgb[0]},${rgb[1]},${rgb[2]})` : css("--chip");
+      ctx.fillRect(L + x, y, 1.2, rowH);
+    }
+    if (weekSel && s !== weekSel.season) {
+      ctx.fillStyle = `rgba(${bg},0.65)`;
+      ctx.fillRect(L, y, cols + 1, rowH);
+    }
+  });
+  if (!weekSel && list.includes(poly.season)) {   // the season picked in the menu
+    const y = top + list.indexOf(poly.season) * (rowH + gap);
+    ctx.strokeStyle = css("--fg"); ctx.lineWidth = 1;
+    ctx.strokeRect(L - 1, y - 1, cols + 3, rowH + 2);
+  }
+  monthAxis(ctx, L, L + cols, top + ns * (rowH + gap));
+  if (weekSel) {
+    const r = list.indexOf(weekSel.season), y = top + r * (rowH + gap);
+    ctx.strokeStyle = css("--fg"); ctx.lineWidth = 1.5;
+    if (r >= 0) ctx.strokeRect(L - 1, y - 1, cols + 3, rowH + 2);
+    weekLine(ctx, L + (weekSel.day / SEASON_LEN) * cols, top - 1, top + ns * (rowH + gap) - 1, w, M.weeks.dates[weekSel.t]);
+  }
+}
+
+function classKey(names, pal, kind) {
+  return `<div class="classkey">${names.map((n, k) => `<span><i style="background:${pal[k]}"></i><span class="term" data-term="${kind}:${k}" tabindex="0">${n}</span></span>`).join("")}</div>`;
+}
+
+/* ---------- chart polygons of the selected cell ---------- */
+const SOD_ALL = ["open water", "new ice", "young ice", "thin first-year ice", "thick first-year ice", "multi-year ice"];
+const polyCache = new Map();        // path -> parsed polygon file
+const poly = { season: null, cell: null, items: [], pin: null, hover: null, view: { scale: 1, ox: 0, oy: 0 }, token: 0, index: null };
+const isDark = () => hexRgb(css("--bg"))[0] < 80;
+let weekSel = null;                 // the picked week {season, t, day}, shared by the polygons and the curves
+
+function applyWeek() {
+  poly.hover = null;
+  poly.pin = weekSel && weekSel.season === poly.season && poly.items.length
+    ? { items: new Set(poly.items.filter((i) => i.t === weekSel.t)) } : null;
+  drawPolys();
+  if (lastDraw) lastDraw();
+}
+function clearWeek() { weekSel = null; applyWeek(); }
+function selectWeek(season, t) {
+  if (weekSel && weekSel.t === t) { clearWeek(); return; }
+  weekSel = { season, t, day: M.weeks.day[t] };
+  if (season !== poly.season) {
+    poly.season = season;
+    renderPolySeasons();
+    if (lastDraw) lastDraw();
+    showPolys();
+  } else applyWeek();
+}
+function dropWeek() { if (weekSel) { weekSel = null; if (lastDraw) lastDraw(); } }
+
+function loadPolyFile(path, parse) {
+  if (!polyCache.has(path)) {
+    polyCache.set(path, fetchBytes(`polygons/${path}`).then(parse).catch((err) => { polyCache.delete(path); throw err; }));
+  }
+  return polyCache.get(path);
+}
+function parsePolyTile(buf) {
+  const n = new Uint32Array(buf, 0, 1)[0];
+  return {
+    n, local: new Uint16Array(buf, 4, n), poly: new Uint16Array(buf, 4 + 2 * n, n), week: new Uint16Array(buf, 4 + 4 * n, n),
+    region: new Uint8Array(buf, 4 + 6 * n, n), count: new Uint8Array(buf, 4 + 7 * n, n),
+  };
+}
+function parsePolyPack(buf) {
+  const [nP, nR, nV] = new Int32Array(buf, 0, 3);
+  let off = 12;
+  const ints = (len) => { const a = new Int32Array(buf, off, len); off += 4 * len; return a; };
+  const keys = ints(nP), rings = ints(nP + 1), verts = ints(nR + 1), starts = ints(2 * nR);
+  const sic = new Uint8Array(buf, off, nP); off += nP;
+  const sod = new Int8Array(buf, off, nP); off += nP;
+  const steps = new Int16Array(buf, off, 2 * (nV - nR));
+  const at = new Map();
+  for (let p = 0; p < nP; p++) at.set(keys[p], p);
+  return { at, rings, verts, starts, sic, sod, steps };
+}
+function polyShape(pk, p, unit) {
+  // Path2D in frame cells (the map's coordinates) and its bounding box
+  const path = new Path2D();
+  let c0 = Infinity, c1 = -Infinity, r0 = Infinity, r1 = -Infinity;
+  const put = (x, y, first) => {
+    const [c, r] = xyToFrame(x * unit, y * unit);
+    first ? path.moveTo(c, r) : path.lineTo(c, r);
+    if (c < c0) c0 = c; if (c > c1) c1 = c; if (r < r0) r0 = r; if (r > r1) r1 = r;
+  };
+  for (let q = pk.rings[p]; q < pk.rings[p + 1]; q++) {
+    let x = pk.starts[2 * q], y = pk.starts[2 * q + 1];
+    put(x, y, true);
+    const k = pk.verts[q] - q, n = pk.verts[q + 1] - pk.verts[q] - 1;
+    for (let j = 0; j < n; j++) { x += pk.steps[2 * (k + j)]; y += pk.steps[2 * (k + j) + 1]; put(x, y, false); }
+    path.closePath();
+  }
+  return { path, box: [c0, r0, c1, r1] };
+}
+
+// Colour follows the chart date, so it stays the same for any cell: the hue goes round once per
+// season and the lightness steps through three levels, so that consecutive weeks stay apart.
+function polyRgb(it) {
+  const levels = isDark() ? [0.78, 0.66, 0.88] : [0.60, 0.46, 0.72];
+  const L = levels[Math.floor(it.day / 7) % 3], C = 0.15, h = ((25 + 360 * it.day / SEASON_LEN + 25 * it.nth) * Math.PI) / 180;
+  const a = C * Math.cos(h), b = C * Math.sin(h);
+  const l_ = L + 0.3963377774 * a + 0.2158037573 * b, m_ = L - 0.1055613458 * a - 0.0638541728 * b, s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+  const l = l_ ** 3, m = m_ ** 3, s = s_ ** 3;
+  const lin = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s];
+  return lin.map((v) => { v = Math.min(1, Math.max(0, v)); return Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)); });
+}
+const polyActive = () => poly.hover || poly.pin;   // {items: Set, label} or null
+
+function polyText(it) {
+  const sod = it.sod >= 0 ? SOD_ALL[it.sod] : "no dominant class";
+  return { date: M.weeks.dates[it.t], chart: poly.index.region_names[it.region], share: `${Math.round(100 * it.count / poly.index.cells_per_block)} %`, sic: `${it.sic} %`, sod };
+}
+function polyShowRead() {
+  const a = polyActive(), box = $("polyread");
+  if (a) {
+    const lines = [...a.items].map((it) => { const t = polyText(it); return `${t.date} · ${t.chart} · ${t.share} of the cell · SIC ${t.sic} · ${t.sod}`; });
+    box.textContent = lines.slice(0, 4).join("  |  ") + (lines.length > 4 ? `  |  and ${lines.length - 4} more` : "");
+  } else if (poly.items.length) box.textContent = "Click a polygon or a week to pick that week; click it again to clear.";
+  else box.textContent = "";
+  document.querySelectorAll("#polyrows tr").forEach((tr, i) => tr.setAttribute("aria-selected", String(!!(poly.pin && poly.pin.items.has(poly.items[i])))));
+}
+
+function drawPolyMap() {
+  if (!poly.items.length || $("polybody").hidden) return;
+  const c = $("polymap"), v = poly.view;
+  const { ctx, w, h } = setupCanvas(c, polyHeight());
+  const dpr = window.devicePixelRatio || 1;
+  ctx.fillStyle = css("--surface");
+  ctx.fillRect(0, 0, w, h);
+  ctx.imageSmoothingEnabled = false;
+  const fw = M.frame.ncols * v.scale, fh = M.frame.nrows * v.scale;
+  if (landImg) {
+    const p = (M.land_pad || 0) * v.scale;
+    ctx.drawImage(landImg, v.ox - p, v.oy - p, fw + 2 * p, fh + 2 * p);
+  }
+  ctx.strokeStyle = css("--line"); ctx.lineWidth = 0.8;
+  for (const g of graticule()) {
+    ctx.beginPath();
+    g.pts.forEach(([col, row], i) => { const x = v.ox + col * v.scale, y = v.oy + row * v.scale; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.stroke();
+  }
+  // polygons in frame cells: one transform for all of them
+  const a = polyActive();
+  ctx.setTransform(dpr * v.scale, 0, 0, dpr * v.scale, dpr * v.ox, dpr * v.oy);
+  const paint = (it, fill, line, lw) => {
+    const rgb = polyRgb(it);
+    ctx.fillStyle = `rgba(${rgb},${fill})`;
+    ctx.fill(it.path, "evenodd");
+    ctx.strokeStyle = `rgba(${rgb},${line})`;
+    ctx.lineWidth = lw / v.scale;
+    ctx.stroke(it.path);
+  };
+  for (const it of poly.items) {
+    if (a && a.items.has(it)) continue;
+    a ? paint(it, 0.015, 0.18, 0.8) : paint(it, 0.05, 0.85, 1);
+  }
+  if (a) for (const it of a.items) paint(it, 0.38, 1, 2);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // selected cell
+  const x = v.ox + (poly.cell.col - M.frame.c0) * v.scale, y = v.oy + (poly.cell.row - M.frame.r0) * v.scale;
+  const s = Math.max(v.scale, 8);
+  ctx.strokeStyle = css("--surface"); ctx.lineWidth = 4;
+  ctx.strokeRect(x + v.scale / 2 - s / 2 - 2, y + v.scale / 2 - s / 2 - 2, s + 4, s + 4);
+  ctx.strokeStyle = css("--fg"); ctx.lineWidth = 2;
+  ctx.strokeRect(x + v.scale / 2 - s / 2 - 2, y + v.scale / 2 - s / 2 - 2, s + 4, s + 4);
+}
+const polyHeight = () => (window.innerWidth <= 900 ? 360 : 460);
+
+function polyStripGeom() {
+  const w = $("polystrip").getBoundingClientRect().width || $("polystrip").parentElement.clientWidth;
+  return { w, X: (d) => (d / SEASON_LEN) * w };
+}
+function drawPolyStrip() {
+  if (!poly.items.length || $("polybody").hidden) return;
+  const { ctx, w, h } = setupCanvas($("polystrip"), 42);
+  const H = 24, X = (d) => (d / SEASON_LEN) * w;
+  ctx.fillStyle = css("--chip");
+  ctx.fillRect(0, 0, w, H);
+  const a = polyActive();
+  const weeks = new Map();
+  for (const it of poly.items) { if (!weeks.has(it.t)) weeks.set(it.t, []); weeks.get(it.t).push(it); }
+  for (const items of weeks.values()) {
+    const bh = H / items.length, bw = Math.max(1.5, X(7) - 1);
+    items.forEach((it, k) => {
+      const dim = a && !a.items.has(it);
+      ctx.fillStyle = `rgba(${polyRgb(it)},${dim ? 0.3 : 1})`;
+      ctx.fillRect(X(it.day), k * bh, bw, bh);
+    });
+    if (a && items.some((it) => a.items.has(it))) {
+      ctx.strokeStyle = css("--fg"); ctx.lineWidth = 2;
+      ctx.strokeRect(X(items[0].day) - 1, 1, bw + 2, H - 2);
+    }
+  }
+  monthAxis(ctx, 0, w, H + 1);
+}
+function drawPolys() { drawPolyMap(); drawPolyStrip(); polyShowRead(); }
+
+function polyFit() {
+  if (!poly.items.length) return;
+  const c = $("polymap"), w = c.getBoundingClientRect().width, h = polyHeight();
+  let c0 = Infinity, c1 = -Infinity, r0 = Infinity, r1 = -Infinity;
+  for (const it of poly.items) { c0 = Math.min(c0, it.box[0]); r0 = Math.min(r0, it.box[1]); c1 = Math.max(c1, it.box[2]); r1 = Math.max(r1, it.box[3]); }
+  const s = Math.min(60, Math.min(w / Math.max(1, c1 - c0), h / Math.max(1, r1 - r0)) * 0.92);
+  poly.view.scale = s;
+  poly.view.ox = w / 2 - s * (c0 + c1) / 2;
+  poly.view.oy = h / 2 - s * (r0 + r1) / 2;
+}
+function polyZoom(px, py, k) {
+  const v = poly.view, s = Math.min(200, Math.max(0.1, v.scale * k)), f = s / v.scale;
+  v.ox = px - (px - v.ox) * f; v.oy = py - (py - v.oy) * f; v.scale = s;
+  drawPolyMap();
+}
+function polysAt(px, py) {
+  const c = $("polymap"), ctx = c.getContext("2d"), dpr = window.devicePixelRatio || 1, v = poly.view;
+  ctx.setTransform(dpr * v.scale, 0, 0, dpr * v.scale, dpr * v.ox, dpr * v.oy);
+  const hits = poly.items.filter((it) => ctx.isPointInPath(it.path, px * dpr, py * dpr, "evenodd"));
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return hits;
+}
+const boxArea = (it) => (it.box[2] - it.box[0]) * (it.box[3] - it.box[1]);
+
+function renderPolySeasons() {
+  const sel = $("polyseason");
+  if (sel.options.length !== M.seasons.length) {
+    sel.innerHTML = M.seasons.map((s) => `<option>${s}</option>`).join("");
+    sel.onchange = () => { poly.season = sel.value; weekSel = null; renderPolySeasons(); showPolys(); };
+  }
+  sel.value = poly.season;
+  markSeasonRows();
+  if (cellData) renderView();   // the chart key names this season
+}
+// shade the table rows of the picked season (and the pairs it is in) and scroll them into view
+function markSeasonRows() {
+  document.querySelectorAll("#cell tr[data-s]").forEach((tr) => {
+    const on = tr.dataset.s.split("|").includes(poly.season);
+    tr.classList.toggle("picked", on);
+    if (on && tr.dataset.s === poly.season) {   // its own timing row
+      const box = tr.closest(".tablewrap");
+      box.scrollTop = Math.max(0, tr.offsetTop - box.clientHeight / 2);
+    }
+  });
+  const tw = [...document.querySelectorAll("#cell tr.picked")].find((tr) => tr.dataset.s.includes("|"));
+  if (tw) { const box = tw.closest(".tablewrap"); box.scrollTop = Math.max(0, tw.offsetTop - box.clientHeight / 2); }
+}
+
+async function showPolys() {
+  const token = ++poly.token;
+  poly.items = []; poly.pin = null; poly.hover = null;
+  if (!poly.cell) return;
+  const { id, row, col } = poly.cell;
+  const meta = $("polymeta"), body = $("polybody");
+  const T = M.tile, a = Math.floor((row - M.frame.r0) / T), b = Math.floor((col - M.frame.c0) / T), key = `${a}_${b}`;
+  const local = (row - M.frame.r0 - a * T) * T + (col - M.frame.c0 - b * T);
+  meta.textContent = `Cell ${id} · ${poly.season} · loading…`;
+  try {
+    if (!poly.index) poly.index = JSON.parse(new TextDecoder().decode(await fetchBytes("polygons/index.json")));
+    const I = poly.index;
+    if (!I.tiles.includes(key)) { body.hidden = true; dropWeek(); meta.textContent = `Cell ${id}: no chart polygons here.`; return; }
+    const tile = await loadPolyFile(`tiles/${key}${I.ext || ".txt"}`, parsePolyTile);
+    if (token !== poly.token) return;
+    const found = [];
+    for (let e = 0; e < tile.n; e++) {
+      if (tile.local[e] === local && M.weeks.season[tile.week[e]] === poly.season) found.push(e);
+    }
+    if (!found.length) { body.hidden = true; dropWeek(); meta.textContent = `Cell ${id} · ${poly.season}: no week has at least ${Math.round(M.min_frac * 100)} % of this cell charted.`; return; }
+    const regions = [...new Set(found.map((e) => tile.region[e]))];
+    const packs = {};
+    await Promise.all(regions.map(async (r) => {
+      packs[r] = await loadPolyFile(`packs/${I.regions[r]}_${poly.season}${I.ext || ".txt"}`, parsePolyPack);
+    }));
+    if (token !== poly.token) return;
+    const perWeek = new Map();
+    poly.items = found.map((e) => {
+      const t = tile.week[e], pk = packs[tile.region[e]], p = pk.at.get(t * 65536 + tile.poly[e]);
+      const nth = perWeek.get(t) || 0;
+      perWeek.set(t, nth + 1);
+      return { t, nth, day: M.weeks.day[t], region: I.regions[tile.region[e]], count: tile.count[e], sic: pk.sic[p], sod: pk.sod[p], ...polyShape(pk, p, I.unit_m) };
+    });
+    body.hidden = false;
+    meta.textContent = `Cell ${id} · ${poly.season} · ${poly.items.length} polygons from ${perWeek.size} weekly charts`;
+    $("polynote").textContent = `Every polygon that gave this cell a value in a week used for the daily signatures: at least ${Math.round(M.min_frac * 100)} % of the cell charted and, where two regional charts overlap, the one covering more of the cell. Colour follows the chart date (see the strip). Outlines are simplified to about ${I.tolerance_m / 1000} km for display only; the daily signatures use the original polygons.`;
+    $("polyrows").innerHTML = poly.items.map((it) => {
+      const t = polyText(it);
+      return `<tr tabindex="0"><td><i style="background:rgb(${polyRgb(it)})"></i>${t.date}</td><td>${t.chart}</td><td>${t.share}</td><td>${t.sic}</td><td>${t.sod}</td></tr>`;
+    }).join("");
+    document.querySelectorAll("#polyrows tr").forEach((tr, i) => {
+      const toggle = () => selectWeek(poly.season, poly.items[i].t);
+      tr.onclick = toggle;
+      tr.onkeydown = (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggle(); } };
+    });
+    polyFit();
+    if (weekSel && !poly.items.some((i) => i.t === weekSel.t)) weekSel = null;  // this cell has no such week
+    applyWeek();
+  } catch (err) {
+    if (token === poly.token) { body.hidden = true; meta.textContent = `Could not load the polygons (${err.message}). Pick the season again to retry.`; }
+  }
+}
+// polygon map: drag to pan, wheel / pinch to zoom, tap to pick the smallest polygon under the finger
+(function polyPointers() {
+  const c = $("polymap"), pts = new Map();
+  let moved = 0, pinch = 0;
+  c.addEventListener("pointerdown", (e) => {
+    c.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+    moved = 0;
+    if (pts.size === 2) { const [p, q] = [...pts.values()]; pinch = Math.hypot(p.x - q.x, p.y - q.y); }
+  });
+  c.addEventListener("pointermove", (e) => {
+    const p = pts.get(e.pointerId);
+    if (!p) {
+      if (e.pointerType === "mouse" && poly.items.length) {
+        const hits = polysAt(e.offsetX, e.offsetY);
+        const best = hits.length ? hits.reduce((m, it) => (boxArea(it) < boxArea(m) ? it : m)) : null;
+        const cur = poly.hover && [...poly.hover.items][0];
+        if (best !== (cur || null)) { poly.hover = best ? { items: new Set([best]) } : null; drawPolyMap(); drawPolyStrip(); polyShowRead(); }
+      }
+      return;
+    }
+    const dx = e.offsetX - p.x, dy = e.offsetY - p.y;
+    p.x = e.offsetX; p.y = e.offsetY;
+    if (pts.size === 1) { poly.view.ox += dx; poly.view.oy += dy; moved += Math.abs(dx) + Math.abs(dy); drawPolyMap(); }
+    else if (pts.size === 2) {
+      const [m, q] = [...pts.values()], d = Math.hypot(m.x - q.x, m.y - q.y);
+      if (pinch > 0) polyZoom((m.x + q.x) / 2, (m.y + q.y) / 2, d / pinch);
+      pinch = d; moved += 100;
+    }
+  });
+  c.addEventListener("pointerup", (e) => {
+    pts.delete(e.pointerId);
+    if (pts.size === 0 && moved < 8 && poly.items.length) {
+      const hits = polysAt(e.offsetX, e.offsetY);
+      if (hits.length) selectWeek(poly.season, hits.reduce((m, it) => (boxArea(it) < boxArea(m) ? it : m)).t);
+      else clearWeek();
+    }
+  });
+  c.addEventListener("pointercancel", (e) => pts.delete(e.pointerId));
+  c.addEventListener("pointerleave", () => { if (poly.hover) { poly.hover = null; drawPolys(); } });
+  c.addEventListener("wheel", (e) => { e.preventDefault(); polyZoom(e.offsetX, e.offsetY, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+  const mid = () => { const r = c.getBoundingClientRect(); return [r.width / 2, r.height / 2]; };
+  $("pzin").onclick = () => polyZoom(...mid(), 1.5);
+  $("pzout").onclick = () => polyZoom(...mid(), 1 / 1.5);
+  $("pzfit").onclick = () => { polyFit(); drawPolyMap(); };
+  // week strip: hover or tap a week
+  const s = $("polystrip");
+  const weekAt = (e) => {
+    const { X } = polyStripGeom();
+    const it = poly.items.find((i) => e.offsetX >= X(i.day) - 1 && e.offsetX < X(i.day + 7));
+    return it ? new Set(poly.items.filter((i) => i.t === it.t)) : null;
+  };
+  s.addEventListener("pointermove", (e) => {
+    if (e.pointerType !== "mouse") return;
+    const items = weekAt(e);
+    poly.hover = items ? { items } : null;
+    drawPolys();
+  });
+  s.addEventListener("pointerleave", () => { if (poly.hover) { poly.hover = null; drawPolys(); } });
+  s.addEventListener("click", (e) => { const items = weekAt(e); if (items) selectWeek(poly.season, [...items][0].t); else clearWeek(); });
+  // curves: click a time to pick the nearest weekly chart of the season (the row's, on a strip)
+  $("curvepanel").addEventListener("click", (e) => {
+    const g = e.target._time;
+    if (!g || !cellData) return;
+    if (e.offsetX < g.L || e.offsetX > g.R) { clearWeek(); return; }
+    let season = poly.season;
+    if (g.ns) {
+      const row = Math.floor((e.offsetY - g.top) / g.rowH);
+      if (row >= 0 && row < g.ns) season = g.list[row];
+    }
+    const day = ((e.offsetX - g.L) / (g.R - g.L)) * SEASON_LEN, cv = cellData.curves[season];
+    let best = -1;
+    cv.obsDays.forEach((d, j) => { if (best < 0 || Math.abs(d - day) < Math.abs(cv.obsDays[best] - day)) best = j; });
+    if (best < 0 || Math.abs(cv.obsDays[best] - day) > 14) { clearWeek(); return; }
+    selectWeek(season, cv.obsT[best]);
+  });
+})();
+
+async function selectCell(row, col) {
+  selected = { row, col };
+  drawMap();
+  poly.cell = { id: row * M.grid.nx + col, row, col };
+  showPolys();
+  const box = $("cell"), cbox = $("curvebody");
+  const id = row * M.grid.nx + col;
+  const T = M.tile, a = Math.floor((row - M.frame.r0) / T), b = Math.floor((col - M.frame.c0) / T);
+  const key = `${a}_${b}`;
+  const [lon, lat] = toLonLat(...frameToXY(col - M.frame.c0 + 0.5, row - M.frame.r0 + 0.5));
+  cellData = null; lastDraw = null;
+  $("curvemeta").textContent = `Cell ${id} · ${fmtLL(lon, lat)}`;
+  const fail = (msg) => { box.innerHTML = head + `<p class="empty">${msg}</p>`; cbox.innerHTML = `<p class="empty">${msg}</p>`; fillSeasonSlots(); };
+  const head = `<div class="cellhead"><h2>Cell ${id} summary</h2>
+    <div class="meta">${fmtLL(lon, lat)} · 5 km cell · timing of each season and season-to-season change</div></div>
+    <div class="seasonslot"></div>`;
+  if (!M.tiles.includes(key)) { fail("No CIS weekly chart covers this cell."); return; }
+  fail("Loading…");
+  let tile;
+  try { tile = await getTile(key); } catch (err) {
+    fail(`Could not load this cell's data (${err.message}). Tap it again to retry.`); return;
+  }
+  if (!selected || selected.row !== row || selected.col !== col) return;
+  const i = tile.index.get((row - M.frame.r0 - a * T) * T + (col - M.frame.c0 - b * T));
+  if (i === undefined) { fail("No CIS weekly chart covers this cell."); return; }
+  let get;
+  try {
+    get = M.weekly === "polygons" ? await polygonWeekly(key, (row - M.frame.r0 - a * T) * T + (col - M.frame.c0 - b * T))
+      : tileWeekly(tile, i);
+  } catch (err) {
+    fail(`Could not load this cell's data (${err.message}). Tap it again to retry.`); return;
+  }
+  if (!selected || selected.row !== row || selected.col !== col) return;
+  const curves = cellSeries(get, M.weeks.dates.length);
+  const timing = {};
+  for (const s of M.seasons) {
+    timing[s] = {};
+    for (const m of M.timing_metrics) timing[s][m] = metricOf(tile, i, `${s}__${m}`);
+  }
+  cbox.innerHTML = `
+    <div class="viewctl">
+      <div class="seg" id="varseg" role="group" aria-label="Chart">
+        <button type="button" data-var="sic" data-term="sic">SIC</button><button type="button" data-var="sod" data-term="sod">SOD</button><button type="button" data-var="floe" data-term="floe">FLOE</button>
+      </div>
+      <div class="chips" id="classchips" role="group" aria-label="Class"></div>
+    </div>
+    <div class="block" id="cellview" style="margin-top:14px"></div>`;
+  box.innerHTML = head + `<div id="celltables" style="display:contents"></div>`;
+  fillSeasonSlots();
+  $("varseg").querySelectorAll("button").forEach((b) => (b.onclick = () => { panelView.v = b.dataset.var; renderView(); }));
+  cellData = { id, curves, timing, tile, i };
+  renderTables();
+  renderView();
+}
+// the cell's timing and TWDTW tables for the shown seasons (TWDTW pairs with both seasons shown)
+function renderTables() {
+  const { curves, timing, tile, i } = cellData;
+  const fmtDay = (v) => Number.isFinite(v) ? dayLabel(v) : "–";
+  const fmt = (v, d = 0, suf = "") => Number.isFinite(v) ? `${v.toFixed(d)}${suf}` : "–";
+  const list = shownList(), weeks = list.map((s) => curves[s].obsDays.length);
+  // open water: SIC below one tenth (WMO "open water"); days from the daily curve (blank when the curve
+  // covers fewer than MIN_VALID_DAYS days, as the timing metrics), weeks from the weekly charts
+  const owWeeks = list.map((s) => curves[s].obsSic.filter((v) => v < OW_SIC).length);
+  const owDays = list.map((s) => {
+    const line = curves[s].sic;
+    return line.filter((v) => !Number.isNaN(v)).length < MIN_VALID_DAYS ? NaN : line.filter((v) => v < OW_SIC).length;
+  });
+  const rows = list.map((s, k) => {
+    const t = timing[s];
+    const fu = t.ice_at_start === 1 ? "ice on 1 Sep" : fmtDay(t.freeze_up);
+    return `<tr data-s="${s}"><td>${s}</td><td>${weeks[k]}</td><td>${fu}</td><td>${fmtDay(t.break_up)}</td><td>${fmt(owDays[k])}</td><td>${weeks[k] ? owWeeks[k] : "–"}</td>
+      <td>${fmt(t.winter_sic, 0, " %")}</td><td>${fmtDay(t.thick_fy_day)}</td><td>${Number.isFinite(t.my_max) ? Math.round(t.my_max * 100) + " %" : "–"}</td></tr>`;
+  }).join("");
+  const twRows = M.pairs.filter((p) => p.split(" vs ").every((x) => shown.has(x))).map((p) => {
+    const key = p.replace(" vs ", "|");
+    const g = (k) => metricOf(tile, i, `${key}__${k}`);
+    const sh = (v) => Number.isFinite(v) ? `${v > 0 ? "+" : ""}${v.toFixed(0)} d` : "–";
+    return `<tr data-s="${key}"><td>${p}</td><td>${fmt(g("distance"), 3)}</td><td>${fmt(g("plain"), 3)}</td><td>${fmt(g("median_abs_shift"), 0, " d")}</td>
+      <td>${sh(g("shift_freeze"))}</td><td>${sh(g("shift_break"))}</td></tr>`;
+  }).join("");
+  $("celltables").innerHTML = `
+    <div class="block">
+      <h3>Timing per season</h3>
+      <div class="tablewrap tall"><table>
+        <thead><tr><th><span class="term" data-term="season" tabindex="0">Season</span></th><th><span class="term" data-term="weeks" tabindex="0">Weeks</span></th><th><span class="term" data-term="freeze_up" tabindex="0">Freeze-up</span></th><th><span class="term" data-term="break_up" tabindex="0">Break-up</span></th><th><span class="term" data-term="ow_days" tabindex="0">Open water<br>(days)</span></th><th><span class="term" data-term="ow_weeks" tabindex="0">Open water<br>(weeks)</span></th><th><span class="term" data-term="winter_sic" tabindex="0">Winter SIC</span></th><th><span class="term" data-term="thick_fy_day" tabindex="0">Thick FY</span></th><th><span class="term" data-term="my_max" tabindex="0">Max MY</span></th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+    </div>
+    <div class="block">
+      <h3>Season to season (<span class="term" data-term="twdtw" tabindex="0">TWDTW</span>)</h3>
+      <div class="tablewrap tall"><table>
+        <thead><tr><th><span class="term" data-term="pair" tabindex="0">Pair</span></th><th><span class="term" data-term="distance" tabindex="0">Distance</span></th><th><span class="term" data-term="plain" tabindex="0">No warping</span></th><th><span class="term" data-term="median_abs_shift" tabindex="0">Median shift</span></th><th><span class="term" data-term="shift_freeze" tabindex="0">At freeze-up</span></th><th><span class="term" data-term="shift_break" tabindex="0">At break-up</span></th></tr></thead>
+        <tbody>${twRows || `<tr><td colspan="6">No two consecutive seasons among the shown ones.</td></tr>`}</tbody></table></div>
+    </div>`;
+  markSeasonRows();
+}
+let lastDraw = null;
+
+// right-panel chart: SIC, or SOD / FLOE as "overall" (dominant-class strips) or one class's share
+const panelView = { v: "sic", k: { sod: "overall", floe: "overall" } };
+let cellData = null;                // {id, curves, timing} of the shown cell
+
+function setHash() {
+  if (!cellData) return;
+  const v = panelView.v;
+  try { history.replaceState(null, "", `#c${cellData.id}${v === "sic" ? "" : `/${v}/${panelView.k[v]}`}`); } catch (e) { /* sandboxed */ }
+}
+
+function renderView() {
+  const { curves, timing } = cellData;
+  const v = panelView.v, k = v === "sic" ? null : panelView.k[v];
+  const [title, names, pal] = v === "sod" ? ["Stage of development", SOD_NAMES, SOD_PAL] : ["Floe size", FLOE_NAMES, FLOE_PAL];
+  $("varseg").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.var === v)));
+  const chips = $("classchips");
+  chips.hidden = v === "sic";
+  chips.innerHTML = v === "sic" ? "" : [["overall", "overall"], ...names.map((n, i) => [String(i), n])]
+    .map(([key, n]) => `<button type="button" data-k="${key}" data-term="${key === "overall" ? `${v}_overall` : `${v}:${key}`}" aria-pressed="${key === k}">${n}</button>`).join("");
+  chips.querySelectorAll("button").forEach((b) => (b.onclick = () => { panelView.k[v] = b.dataset.k; renderView(); }));
+  const list = shownList(), ramp = list.map((s) => SEASON_COLORS[s]).join(",");
+  const seasons = list.length <= FEW
+    ? list.map((s) => `<span><i style="background:${SEASON_COLORS[s]}"></i>${s}</span>`).join("")
+    : `<span>${list[0]}<i class="seasonramp" style="background:linear-gradient(90deg,${ramp})"></i>${list[list.length - 1]}</span>`;
+  const seasonKey = (extra) => `<div class="seasonkey">${seasons}
+    ${shown.has(poly.season) ? `<span>thick line: ${poly.season} (picked above the polygons)</span>` : ""}<span>${extra}</span></div>`;
+  const box = $("cellview");
+  let draw;
+  if (v === "sic") {
+    box.innerHTML = `<h3>Sea ice concentration by season</h3>${seasonKey("solid line freeze-up · dashed break-up (picked season)")}
+      <canvas class="chart" id="c-line" aria-label="SIC daily signature per season"></canvas>
+      <figure class="strip"><figcaption><span class="term" data-term="strip" tabindex="0">Year × season</span> <span>(SIC)</span></figcaption>
+      <canvas class="chart" id="c-strip" aria-label="SIC strips"></canvas>
+      <div class="classkey"><span><i style="background:${SIC_RAMP[0]}"></i>SIC 0 %</span><span><i style="background:${SIC_RAMP[1]}"></i>33 %</span><span><i style="background:${SIC_RAMP[2]}"></i>66 %</span><span><i style="background:${SIC_RAMP[3]}"></i>100 %</span></div></figure>`;
+    draw = () => {
+      drawCurves($("c-line"), curves, timing, (cv) => ({ line: cv.sic, obs: cv.obsSic, scale: 1 }));
+      drawStrips($("c-strip"), curves, "sic");
+    };
+  } else if (k === "overall") {
+    box.innerHTML = `<h3>${title}: dominant class by season</h3>
+      <figure class="strip"><figcaption><span class="term" data-term="strip" tabindex="0">Year × season</span> <span>(${v.toUpperCase()}, dominant class)</span></figcaption>
+      <canvas class="chart" id="c-strip" aria-label="${v.toUpperCase()} strips"></canvas>${classKey(names, pal, v)}</figure>
+      <p class="note">The class with the largest share of the cell; paler where that class covers less of it or where the charts run out.${v === "sod" ? " New ice includes young ice; first-year ice includes thin and thick first-year ice." : ""}</p>`;
+    draw = () => drawStrips($("c-strip"), curves, v);
+  } else {
+    const i = Number(k), obsKey = v === "sod" ? "obsSod" : "obsFloe";
+    const group = v === "sod" && i === 1 ? " (new + young ice)" : v === "sod" && i === 2 ? " (thin + thick first-year)" : "";
+    box.innerHTML = `<h3>${title}: ${names[i]} by season</h3>${seasonKey("dots weekly charts · solid line freeze-up · dashed break-up (picked season)")}
+      <canvas class="chart" id="c-line" aria-label="Share of ${names[i]} per season"></canvas>
+      <p class="note">Share of the cell (%) the charts give to ${names[i]}${group}, from the egg-code partial concentrations; not a model probability. Freeze-up and break-up come from SIC.</p>`;
+    draw = () => drawCurves($("c-line"), curves, timing, (cv) => ({ line: cv[v][i], obs: cv[obsKey][i], scale: 100 }));
+  }
+  draw();
+  lastDraw = draw;
+  setHash();
+}
+
+/* ---------- animation: one map per week (charts) or per day (daily signatures) ---------- */
+// Frames from scripts/build_explorer_frames.py: per step, variable and season one file of uint8
+// (frames x cells, 255 = no value), stored as differences between consecutive frames.
+const ANIM_VARS = { sic: "SIC", sod: "SOD (dominant class)", floe: "FLOE (dominant class)" };
+const DAY = 86400000;
+const anim = { on: false, idx: null, pix: null, inv: null, step: "weekly", v: "sic", from: null, to: null, seasons: [],
+  frames: [], span: 1, pos: 0, playing: false, speed: 1, last: 0, busy: false, token: 0, seriesToken: 0,
+  area: "all", rect: null, mask: null, maskN: 0, canvas: null, img: null, shown: null, chartBase: null, geom: null };
+const packs = new Map();            // file key -> Uint8Array (frames x cells), least recently used first
+const packPending = new Map();
+let packBytes = 0;
+const PACK_LIMIT = 450e6;           // decoded frames kept in memory (a daily season is about 74 MB per variable)
+const areaSeries = new Map();       // `${file key}|${area key}` -> per-frame sums over the area
+const lutCache = {};
+const packKey = (s) => `${anim.step}_${anim.v}_${s}`;
+const isRectArea = () => anim.area === "view" || anim.area === "box";
+const areaKey = () => (isRectArea() ? (anim.rect && !anim.drawing ? `${anim.area}${anim.rect.map((x) => x.toFixed(1)).join(",")}` : "none") : anim.area);
+const areaMask = () => (anim.area === "all" ? null : anim.mask);
+function areaName() {
+  if (anim.area === "all") return "Whole area";
+  if (anim.area === "view") return "Map view";
+  if (anim.area === "box") return "Box";
+  return anim.idx.seas[Number(anim.area.slice(4))].name;
+}
+const seasonStart = (s) => Date.UTC(Number(s.slice(0, 4)), 8, 1);
+const fmtDate = (iso) => { const d = new Date(`${iso}T00:00:00Z`); return `${d.getUTCDate()} ${MONTHS[(d.getUTCMonth() + 4) % 12]} ${d.getUTCFullYear()}`; };
+
+async function loadFrames() {
+  let idx, pix;
+  try {
+    idx = JSON.parse(new TextDecoder().decode(await fetchBytes("frames/index.json")));
+    pix = new Uint32Array(await fetchBytes(`frames/cells${idx.ext}`));
+  } catch (err) { $("animgroup").remove(); return; }   // a build without frames: no Animation mode
+  anim.inv = new Int32Array(M.frame.nrows * M.frame.ncols).fill(-1);
+  pix.forEach((q, j) => { anim.inv[q] = j; });
+  anim.pix = pix;
+  if (idx.seas) {   // IHO sea area of each cell (scripts/build_explorer_seas.py)
+    try { anim.seaCode = new Uint8Array(await fetchBytes(`frames/seas${idx.ext}`)); } catch (err) { anim.seaCode = null; }
+  }
+  $("animarea").innerHTML = `<option value="all">Whole area</option>`
+    + (anim.seaCode ? `<optgroup label="Seas (IHO)">${idx.seas.map((x) => `<option value="sea:${x.id}">${x.name}</option>`).join("")}</optgroup>` : "")
+    + `<option value="box">Draw a box</option><option value="view">Map view</option>`;
+  const list = M.seasons.filter((s) => idx.seasons[s]);
+  anim.from = anim.to = list[list.length - 1];
+  for (const id of ["animfrom", "animto"]) $(id).innerHTML = list.map((s) => `<option${s === anim.to ? " selected" : ""}>${s}</option>`).join("");
+  if (!(idx.steps || []).includes("daily")) $("animstep").querySelector('[data-step="daily"]').hidden = true;
+  anim.idx = idx;   // set last: the mode is usable from here on
+  $("animgroup").hidden = false;
+}
+
+function getPack(key) {
+  if (packs.has(key)) { const d = packs.get(key); packs.delete(key); packs.set(key, d); return Promise.resolve(d); }
+  if (packPending.has(key)) return packPending.get(key);
+  const pr = (async () => {
+    const d = new Uint8Array(await fetchBytes(`frames/${key}${anim.idx.ext}`));
+    const n = anim.idx.n_cells;
+    for (let i = n; i < d.length; i++) d[i] += d[i - n];   // undo the frame differences (uint8 wraps mod 256)
+    packs.set(key, d); packBytes += d.length;
+    for (const [k, x] of packs) {
+      if (packBytes <= PACK_LIMIT || packs.size <= 2) break;
+      packs.delete(k); packBytes -= x.length;
+    }
+    return d;
+  })().finally(() => packPending.delete(key));
+  packPending.set(key, pr);
+  return pr;
+}
+
+function animLut() {
+  if (lutCache[anim.v]) return lutCache[anim.v];
+  const lut = new Array(256).fill(null);
+  if (anim.v === "sic") for (let k = 0; k <= 100; k++) lut[k] = ramp(SIC_RAMP, k / 100).map(Math.round);
+  else (anim.v === "sod" ? SOD_PAL : FLOE_PAL).forEach((h, k) => { lut[k] = hexRgb(h); });
+  return (lutCache[anim.v] = lut);
+}
+
+function buildFrames() {
+  const list = M.seasons.filter((s) => anim.idx.seasons[s]);
+  const a = list.indexOf(anim.from), b = list.indexOf(anim.to);
+  anim.seasons = list.slice(Math.min(a, b), Math.max(a, b) + 1);
+  const t0 = seasonStart(anim.seasons[0]);
+  anim.frames = [];
+  for (const s of anim.seasons) {
+    if (anim.step === "weekly") {
+      anim.idx.seasons[s].weeks.forEach((t, k) => anim.frames.push({ s, k, x: (Date.parse(M.weeks.dates[t]) - t0) / DAY, date: M.weeks.dates[t] }));
+    } else {
+      for (let k = 0; k < anim.idx.season_len; k++) {
+        const d = seasonStart(s) + k * DAY;
+        anim.frames.push({ s, k, x: (d - t0) / DAY, date: new Date(d).toISOString().slice(0, 10) });
+      }
+    }
+  }
+  anim.span = (seasonStart(anim.seasons[anim.seasons.length - 1]) + SEASON_LEN * DAY - t0) / DAY;
+}
+function nearestFrame(x) {   // x: days since the start of the first shown season
+  let lo = 0, hi = anim.frames.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (anim.frames[m].x <= x) lo = m; else hi = m; }
+  return Math.abs(anim.frames[hi].x - x) < Math.abs(anim.frames[lo].x - x) ? hi : lo;
+}
+
+function showAnim() {
+  if (!anim.idx) return;
+  anim.on = true;
+  $("player").hidden = false; $("areabox").hidden = false;
+  layerImg = null;
+  animChanged();
+}
+function hideAnim() {
+  pause();
+  anim.on = false;
+  anim.drawing = false; anim.drawStart = null; mapCanvas.style.cursor = "";
+  $("player").hidden = true; $("areabox").hidden = true; $("legendclasses").hidden = true;
+  $("legendbar").hidden = false; $("legendticks").hidden = false;
+  layerImg = null; anim.shown = null;
+  drawMap();
+}
+
+// after a change of variable, time step, seasons or area: keep the date shown where possible
+function animChanged() {
+  const cur = anim.frames[anim.pos], abs = cur ? Date.parse(cur.date) : null;
+  buildFrames();
+  const t0 = seasonStart(anim.seasons[0]);
+  anim.pos = abs !== null && abs >= t0 && abs < t0 + anim.span * DAY ? nearestFrame((abs - t0) / DAY) : 0;
+  $("animslider").max = String(anim.frames.length - 1);
+  document.querySelectorAll("#animstep button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.step === anim.step)));
+  $("animview").hidden = !isRectArea();
+  $("animview").textContent = anim.area === "box" ? "Draw a new box" : "Use the current view";
+  drawAnimLegend();
+  drawAreaChart();
+  drawFrame();
+  fillSeries();
+}
+
+async function drawFrame() {
+  const f = anim.frames[anim.pos];
+  if (!f || !anim.on) return;
+  const key = packKey(f.s), tok = ++anim.token;
+  let pack = packs.get(key);
+  if (!pack) {
+    anim.busy = true;
+    $("status").hidden = false; $("status").textContent = `Loading ${f.s}…`;
+    try { pack = await getPack(key); } catch (err) {
+      anim.busy = false; pause();
+      $("status").textContent = `Could not load the frames (${err.message}).`;
+      return;
+    }
+    anim.busy = false;
+    if (tok !== anim.token || !anim.on) return;
+    $("status").hidden = true;
+  }
+  paintFrame(pack, f);
+  const next = anim.seasons[anim.seasons.indexOf(f.s) + 1];
+  if (next && anim.playing) getPack(packKey(next)).catch(() => {});   // load the next season ahead
+}
+
+function paintFrame(pack, f) {
+  const { nrows, ncols } = M.frame, n = anim.idx.n_cells;
+  if (!anim.canvas) {
+    anim.canvas = document.createElement("canvas");
+    anim.canvas.width = ncols; anim.canvas.height = nrows;
+    anim.img = anim.canvas.getContext("2d").createImageData(ncols, nrows);
+  }
+  const data = anim.img.data, lut = animLut(), base = f.k * n, pix = anim.pix;
+  const mask = areaKey() === "none" ? null : areaMask(), bg = hexRgb(css("--surface"));
+  const pale = mask ? lut.map((c) => (c ? blend(c, 0.3, bg).map(Math.round) : null)) : null;
+  data.fill(0);
+  for (let j = 0; j < n; j++) {
+    const c = (mask && !mask[j] ? pale : lut)[pack[base + j]];
+    if (!c) continue;
+    const q = pix[j] * 4;
+    data[q] = c[0]; data[q + 1] = c[1]; data[q + 2] = c[2]; data[q + 3] = 255;
+  }
+  anim.canvas.getContext("2d").putImageData(anim.img, 0, 0);
+  layerImg = anim.canvas;
+  anim.shown = { pack, f };
+  drawMap();
+  $("animslider").value = String(anim.pos);
+  $("animdate").textContent = `${fmtDate(f.date)} · ${anim.step === "weekly" ? "chart" : "daily"}`;
+  drawAreaCursor();
+}
+
+function animReadout(px, py) {
+  const cell = screenToCell(px, py), sh = anim.shown;
+  if (!cell) { $("readout").textContent = "Outside the map"; return; }
+  const [lon, lat] = toLonLat(...frameToXY(cell.fc, cell.fr));
+  const j = anim.inv ? anim.inv[cell.i] : -1;
+  let t = "no data here";
+  if (j >= 0 && sh) {
+    const v = sh.pack[sh.f.k * anim.idx.n_cells + j];
+    t = v === 255 ? "not charted" : anim.v === "sic" ? `SIC ${v} %` : (anim.v === "sod" ? SOD_NAMES : FLOE_NAMES)[v];
+  }
+  $("readout").textContent = `${t} · ${fmtLL(lon, lat)}`;
+}
+
+const BLANK_KEY = `<span><i class="swatch-blank"></i><span class="term" data-term="not_charted" tabindex="0">not charted</span></span>`;
+function drawAnimLegend() {
+  const cls = anim.v !== "sic";
+  $("legendbar").hidden = cls; $("legendticks").hidden = cls; $("legendclasses").hidden = false;
+  $("legendtitle").textContent = `${ANIM_VARS[anim.v]} · ${anim.step === "weekly" ? "weekly charts" : "daily, smoothed"}`;
+  $("legendtitle").dataset.term = cls ? "anim_dom" : "sic";
+  if (cls) {
+    const [names, pal] = anim.v === "sod" ? [SOD_NAMES, SOD_PAL] : [FLOE_NAMES, FLOE_PAL];
+    $("legendclasses").innerHTML = names.map((nm, k) => `<span><i style="background:${pal[k]}"></i>${nm}</span>`).join("") + BLANK_KEY;
+  } else {
+    const c = $("legendbar"), ctx = c.getContext("2d");
+    for (let x = 0; x < c.width; x++) { const q = ramp(SIC_RAMP, x / (c.width - 1)); ctx.fillStyle = `rgb(${q[0]},${q[1]},${q[2]})`; ctx.fillRect(x, 0, 1, c.height); }
+    $("legendticks").innerHTML = [0, 25, 50, 75, 100].map((v) => `<span style="left:${v}%">${v} %</span>`).join("");
+    $("legendclasses").innerHTML = BLANK_KEY;
+  }
+  const area = areaName();
+  $("areatitle").innerHTML = anim.v === "sic"
+    ? `${area}: SIC over time <span>(${anim.step}, ${anim.seasons.length > 1 ? `${anim.seasons[0]} to ${anim.seasons[anim.seasons.length - 1]}` : anim.seasons[0] || ""})</span>`
+    : `${area}: <span class="term" data-term="anim_share" tabindex="0">share of the area</span> by dominant ${anim.v.toUpperCase()} class <span>(${anim.step})</span>`;
+  $("areakey").innerHTML = anim.v === "sic"
+    ? `<span><i style="background:var(--accent)"></i><span class="term" data-term="anim_mean_sic" tabindex="0">Mean SIC</span></span><span><i style="background:var(--muted)"></i><span class="term" data-term="anim_charted" tabindex="0">Charted</span> (share of the area)</span>`
+    : (anim.v === "sod" ? SOD_NAMES : FLOE_NAMES).map((nm, k) => `<span><i style="background:${(anim.v === "sod" ? SOD_PAL : FLOE_PAL)[k]}"></i>${nm}</span>`).join("") + BLANK_KEY;
+}
+
+// per-frame sums over the area: number of cells with a value, sum of SIC or counts per class
+function seriesOf(key, pack) {
+  const sk = `${key}|${areaKey()}`;
+  if (areaSeries.has(sk)) return areaSeries.get(sk);
+  const n = anim.idx.n_cells, nf = pack.length / n, mask = areaMask();
+  const nc = key.includes("_sic_") ? 0 : key.includes("_sod_") ? SOD_NAMES.length : FLOE_NAMES.length;
+  const valid = new Float64Array(nf), sum = new Float64Array(nf), counts = nc ? new Float64Array(nf * nc) : null;
+  for (let f = 0; f < nf; f++) {
+    const b = f * n;
+    let cnt = 0, s = 0;
+    for (let j = 0; j < n; j++) {
+      if (mask && !mask[j]) continue;
+      const v = pack[b + j];
+      if (v === 255) continue;
+      cnt++;
+      if (nc) counts[f * nc + v]++; else s += v;
+    }
+    valid[f] = cnt; sum[f] = s;
+  }
+  const out = { valid, sum, counts, nc };
+  areaSeries.set(sk, out);
+  return out;
+}
+async function fillSeries() {
+  const tok = ++anim.seriesToken;
+  if (areaKey() === "none") return;   // a box not drawn yet
+  for (const s of anim.seasons) {
+    const key = packKey(s);
+    if (!areaSeries.has(`${key}|${areaKey()}`)) {
+      let pack;
+      try { pack = await getPack(key); } catch (err) { return; }
+      if (tok !== anim.seriesToken || !anim.on) return;
+      seriesOf(key, pack);
+      drawAreaChart();
+    }
+  }
+}
+
+function setRectArea(rect) {   // rect in frame cells [left, top, right, bottom]
+  const { ncols, nrows } = M.frame;
+  const [a, b, c, d] = [Math.max(0, rect[0]), Math.max(0, rect[1]), Math.min(ncols, rect[2]), Math.min(nrows, rect[3])];
+  anim.rect = [a, b, c, d];
+  anim.mask = new Uint8Array(anim.idx.n_cells);
+  anim.maskN = 0;
+  anim.pix.forEach((q, j) => {
+    const row = Math.floor(q / ncols) + 0.5, col = (q % ncols) + 0.5;
+    if (col >= a && col <= c && row >= b && row <= d) { anim.mask[j] = 1; anim.maskN++; }
+  });
+}
+function setViewArea() {
+  const r = mapCanvas.getBoundingClientRect();
+  setRectArea([-view.ox / view.scale, -view.oy / view.scale, (r.width - view.ox) / view.scale, (r.height - view.oy) / view.scale]);
+}
+function setSeaArea(k) {
+  anim.rect = null;
+  anim.mask = new Uint8Array(anim.idx.n_cells);
+  anim.maskN = 0;
+  anim.seaCode.forEach((c, j) => { if (c === k) { anim.mask[j] = 1; anim.maskN++; } });
+}
+// drawing a box: the next drag on the map draws the area instead of panning
+function startDrawing() {
+  anim.drawing = true; anim.drawStart = null; anim.rect = null;
+  $("status").hidden = false; $("status").textContent = "Drag on the map to draw the area";
+  mapCanvas.style.cursor = "cell";
+  drawMap();
+}
+const frameAt = (e) => [(e.offsetX - view.ox) / view.scale, (e.offsetY - view.oy) / view.scale];
+function boxDown(e) {
+  if (!(anim.on && anim.drawing)) return false;
+  try { mapCanvas.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
+  const [c, r] = frameAt(e);
+  anim.drawStart = [c, r]; anim.rect = [c, r, c, r];
+  return true;
+}
+function boxMove(e) {
+  if (!(anim.on && anim.drawing && anim.drawStart)) return false;
+  const [c, r] = frameAt(e), [c0, r0] = anim.drawStart;
+  anim.rect = [Math.min(c, c0), Math.min(r, r0), Math.max(c, c0), Math.max(r, r0)];
+  drawMap();
+  return true;
+}
+function boxUp(e) {
+  if (!(anim.on && anim.drawing && anim.drawStart)) return false;
+  boxMove(e);
+  anim.drawStart = null;
+  const [a, b, c, d] = anim.rect;
+  if (c - a < 2 || d - b < 2) { anim.rect = null; drawMap(); return true; }   // a tap, not a box: keep drawing
+  anim.drawing = false;
+  mapCanvas.style.cursor = "";
+  $("status").hidden = true;
+  setRectArea(anim.rect);
+  animChanged(); drawMap();
+  return true;
+}
+
+function drawAreaChart() {
+  if (!anim.on) return;
+  const c = $("areachart"), { ctx, w, h } = setupCanvas(c, 160);
+  const L = 40, R = w - 10, T = 8, B = h - 22;
+  const X = (x) => L + (x / anim.span) * (R - L), Y = (pct) => B - (pct / 100) * (B - T);
+  anim.geom = { L, R, T, B, w, X };
+  const N = anim.area === "all" ? anim.idx.n_cells : areaKey() === "none" ? 0 : anim.maskN;
+  ctx.font = `10px ${css("--font-data")}`;
+  ctx.fillStyle = css("--muted"); ctx.strokeStyle = css("--line"); ctx.lineWidth = 1;
+  for (const pct of [0, 50, 100]) {
+    ctx.beginPath(); ctx.moveTo(L, Y(pct) + 0.5); ctx.lineTo(R, Y(pct) + 0.5); ctx.stroke();
+    ctx.textAlign = "right"; ctx.fillText(`${pct} %`, L - 5, Y(pct) + 3);
+  }
+  ctx.textAlign = "left";
+  const width = anim.step === "weekly" ? 7 : 1;
+  let ready = 0;
+  if (N > 0) {
+    let i0 = 0;
+    for (const s of anim.seasons) {
+      let i1 = i0;
+      while (i1 < anim.frames.length && anim.frames[i1].s === s) i1++;
+      const S = areaSeries.get(`${packKey(s)}|${areaKey()}`);
+      if (S) {
+        ready++;
+        if (S.nc) {
+          const pal = (anim.v === "sod" ? SOD_PAL : FLOE_PAL);
+          for (let i = i0; i < i1; i++) {
+            const f = anim.frames[i], x0 = Math.floor(X(f.x)), x1 = Math.max(x0 + 1, Math.ceil(X(f.x + width)));   // whole pixels: no seams
+            let acc = 0;
+            for (let k = 0; k < S.nc; k++) {
+              const pct = (100 * S.counts[f.k * S.nc + k]) / N;
+              if (pct <= 0) continue;
+              ctx.fillStyle = pal[k];
+              ctx.fillRect(x0, Y(acc + pct), x1 - x0, Y(acc) - Y(acc + pct));
+              acc += pct;
+            }
+          }
+        } else {
+          for (const [color, lw, val] of [[css("--muted"), 1, (f) => (100 * S.valid[f.k]) / N],
+            [css("--accent"), 2, (f) => (S.valid[f.k] ? S.sum[f.k] / S.valid[f.k] : NaN)]]) {
+            ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineJoin = "round";
+            ctx.beginPath();
+            let open = false;
+            for (let i = i0; i < i1; i++) {
+              const f = anim.frames[i], v = val(f), x = X(f.x + width / 2);
+              if (!Number.isFinite(v)) { open = false; continue; }
+              if (open) ctx.lineTo(x, Y(v)); else { ctx.moveTo(x, Y(v)); open = true; }
+            }
+            ctx.stroke();
+          }
+        }
+      }
+      i0 = i1;
+    }
+  }
+  // time axis: months for one season, otherwise one tick per season
+  ctx.fillStyle = css("--muted");
+  if (anim.seasons.length === 1) monthAxis(ctx, X(0), X(SEASON_LEN), B);
+  else {
+    const t0 = seasonStart(anim.seasons[0]), px = (R - L) / anim.seasons.length, every = Math.ceil(52 / px);
+    ctx.textAlign = "center";
+    anim.seasons.forEach((s, k) => {
+      const x = X((seasonStart(s) - t0) / DAY);
+      ctx.fillRect(x, B, 1, 3);
+      if (k % every === 0) ctx.fillText(s, x + px / 2, B + 13);
+    });
+    ctx.textAlign = "left";
+  }
+  if (N === 0) { ctx.fillStyle = css("--muted"); ctx.fillText(anim.drawing ? "Drag on the map to draw the area" : "No cells in this area", L + 8, T + 14); }
+  else if (ready < anim.seasons.length) { ctx.fillStyle = css("--muted"); ctx.fillText(`Adding up the frames… ${ready} of ${anim.seasons.length} seasons`, L + 8, T + 14); }
+  const base = anim.chartBase || document.createElement("canvas");
+  base.width = c.width; base.height = c.height;
+  base.getContext("2d").drawImage(c, 0, 0);
+  anim.chartBase = base;
+  drawAreaCursor();
+}
+function drawAreaCursor() {
+  const c = $("areachart"), f = anim.frames[anim.pos], g = anim.geom;
+  if (!anim.on || !anim.chartBase || !g || !f) return;
+  const ctx = c.getContext("2d"), dpr = window.devicePixelRatio || 1;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, c.width, c.height);
+  ctx.drawImage(anim.chartBase, 0, 0);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  weekLine(ctx, g.X(f.x + (anim.step === "weekly" ? 3.5 : 0.5)), g.T, g.B, g.w, null);
+}
+
+function play() {
+  if (!anim.frames.length) return;
+  if (anim.pos >= anim.frames.length - 1) { anim.pos = 0; drawFrame(); }
+  anim.playing = true; anim.last = 0;
+  $("animplay").textContent = "Pause"; $("animplay").setAttribute("aria-pressed", "true");
+  requestAnimationFrame(tick);
+}
+function pause() {
+  anim.playing = false;
+  $("animplay").textContent = "Play"; $("animplay").setAttribute("aria-pressed", "false");
+}
+function tick(now) {
+  if (!anim.playing) return;
+  const fps = (anim.step === "weekly" ? 4 : 28) * anim.speed;
+  if (!anim.busy && now - anim.last >= 1000 / fps) {
+    anim.last = now;
+    if (anim.pos >= anim.frames.length - 1) { pause(); return; }
+    anim.pos++;
+    drawFrame();
+  }
+  requestAnimationFrame(tick);
+}
+function seekTo(i) { anim.pos = Math.max(0, Math.min(anim.frames.length - 1, i)); drawFrame(); }
+
+$("animplay").onclick = () => (anim.playing ? pause() : play());
+$("animslider").oninput = (e) => seekTo(Number(e.target.value));
+$("animspeed").onchange = (e) => { anim.speed = Number(e.target.value); };
+$("animvar").onchange = (e) => { anim.v = e.target.value; animChanged(); };
+document.querySelectorAll("#animstep button").forEach((b) => (b.onclick = () => { if (anim.step !== b.dataset.step) { anim.step = b.dataset.step; animChanged(); } }));
+$("animfrom").onchange = (e) => { anim.from = e.target.value; animChanged(); };
+$("animto").onchange = (e) => { anim.to = e.target.value; animChanged(); };
+$("animarea").onchange = (e) => {
+  anim.area = e.target.value;
+  anim.drawing = false; anim.drawStart = null; mapCanvas.style.cursor = ""; $("status").hidden = true;
+  if (anim.area === "view") setViewArea();
+  else if (anim.area === "box") startDrawing();
+  else if (anim.area.startsWith("sea:")) setSeaArea(Number(anim.area.slice(4)));
+  else { anim.rect = null; anim.mask = null; }
+  animChanged(); drawMap();
+};
+$("animview").onclick = () => { if (anim.area === "box") { startDrawing(); animChanged(); } else { setViewArea(); animChanged(); drawMap(); } };
+{
+  const c = $("areachart");
+  const seekX = (e) => { const g = anim.geom; if (g) seekTo(nearestFrame(((e.offsetX - g.L) / (g.R - g.L)) * anim.span)); };
+  c.addEventListener("pointerdown", (e) => { c.setPointerCapture(e.pointerId); seekX(e); });
+  c.addEventListener("pointermove", (e) => { if (e.buttons) seekX(e); });
+}
+
+/* ---------- season picker (cell summary + daily signatures) ---------- */
+function shownLabel() {
+  const list = shownList(), idx = list.map((x) => M.seasons.indexOf(x));
+  if (list.length === M.seasons.length) return `all ${list.length}`;
+  if (list.length === 1) return list[0];
+  if (idx.every((v, k) => !k || v === idx[k - 1] + 1)) return `${list[0]} to ${list[list.length - 1]}`;
+  return list.length <= 3 ? list.join(", ") : `${list.length} of ${M.seasons.length}`;
+}
+// every .seasonslot gets the same picker; built once per slot, then kept in step with `shown`
+function fillSeasonSlots() {
+  document.querySelectorAll(".seasonslot").forEach((slot) => {
+    if (!slot.firstChild) {
+      const n = M.seasons.length;
+      slot.innerHTML = `<details class="seasonpick"><summary><span class="lab">Seasons</span><span class="val"></span></summary>
+        <div class="pickpanel">
+          <div class="chips">${[4, 8].filter((k) => k < n).map((k) => `<button type="button" data-q="${k}">Latest ${k}</button>`).join("")}<button type="button" data-q="${n}">All ${n}</button></div>
+          <div class="pickgrid">${M.seasons.map((x) => `<label><input type="checkbox" value="${x}"><i></i>${x}</label>`).join("")}</div>
+          <p class="note">Seasons in the tables and charts of the cell summary and the daily signatures. A TWDTW row needs both seasons of its pair.</p>
+        </div></details>`;
+      slot.querySelectorAll("button[data-q]").forEach((b) => (b.onclick = () => setShown(M.seasons.slice(-Number(b.dataset.q)))));
+      slot.querySelectorAll("input").forEach((inp) => (inp.onchange = () => {
+        const next = new Set(shown);
+        if (inp.checked) next.add(inp.value); else next.delete(inp.value);
+        if (!next.size) { inp.checked = true; return; }   // keep at least one season
+        setShown([...next]);
+      }));
+    }
+    slot.querySelector(".val").textContent = shownLabel();
+    slot.querySelectorAll("input").forEach((inp) => {
+      inp.checked = shown.has(inp.value);
+      inp.nextElementSibling.style.background = inp.checked ? SEASON_COLORS[inp.value] : "transparent";
+    });
+  });
+}
+function setShown(list) {
+  shown = new Set(list);
+  setSeasonColors(shownList());
+  fillSeasonSlots();
+  if (cellData) { renderTables(); renderView(); }
+}
+document.addEventListener("click", (e) => {   // close an open picker on a click outside it
+  document.querySelectorAll("details.seasonpick[open]").forEach((d) => { if (!d.contains(e.target)) d.open = false; });
+});
+
+/* ---------- explanations of terms (hover, tap or focus a dotted-underlined word) ---------- */
+const MINF = () => (M ? Math.round(M.min_frac * 100) : 90);
+const RUN = "The daily curves are smoothed from the weekly charts (see Daily signatures); day counts and dates come from them, not from single charts.";
+const TWD = "Both seasons as daily curves of SIC and the shares of new, young, thin and thick first-year and multi-year ice (each 0-1).";
+const FU_SRC = "The 50 % threshold is also used in Hudson Bay studies based on CIS charts [8], [9]; the 21-day run (three chart intervals, so short events are ignored) is this project's choice.";
+const GLOSS = {
+  g_timing: ["Seasonal timing", "Per cell and season: when ice forms and leaves, open-water days, winter SIC, thick first-year ice and multi-year ice, from the daily signatures. Pick a season or the mean over seasons."],
+  g_twdtw: ["Season to season", "How each season compares with the one before it at the same cell (TWDTW): shape difference after aligning in time, and how far the timing moved."],
+  g_animation: ["Animation", "Maps of one variable over the whole area, one frame per week (or per day), played in date order. Below the map, the same variable summed over an area, frame by frame."],
+  anim_weekly: ["Weekly", () => `One frame per weekly chart [1]: the values as charted, per 5 km cell (cells charted on less than ${MINF()} % of their area that week are blank).`],
+  anim_daily: ["Daily", "One frame per day, from each cell's daily signature: the weekly charts smoothed with the same kernel as in Daily signatures [6], [7]. Days between charts are estimated by the smoothing, not charted; cells more than three kernel widths from a chart are blank. SIC is shown to whole percent."],
+  anim_dom: ["Dominant class", "Per cell and frame, the class with the largest share of the cell. SOD in five groups (open water, new + young ice, thin + thick first-year ice, multi-year ice, no class); FLOE in nine classes. The rule of the Year × season strips (this project's choice); ties go to the first class listed. Not the 65 % rule of the polygons' Dominant SOD."],
+  anim_area: ["Area", "The cells summed in the chart below the map; cells outside it are paler on the map. Whole area: every 5 km cell in the data. Draw a box: drag on the map. Map view: the cells in the map as zoomed and panned when you picked it."],
+  anim_speed: ["Speed", "1× plays four weeks a second (Daily: 28 days a second)."],
+  anim_mean_sic: ["Mean SIC", "Mean SIC of the area's cells that have a value in the frame."],
+  anim_charted: ["Charted", "Share of the area's cells with a value in the frame. Where it drops, the mean SIC covers only part of the area."],
+  anim_share: ["Share of the area", "Share of the area's cells whose dominant class is each class, frame by frame. The blank part at the top is cells without a value (not charted)."],
+  not_charted: ["Not charted", () => `No value in this frame: the cell was charted on less than ${MINF()} % of its area that week, the chart gave no concentration, or (Daily) the cell is more than three kernel widths from a chart.`],
+  g_consistency: ["Consistency", "Per cell, the mean over all consecutive season pairs: how much a place's ice season changes from year to year, in shape and in timing."],
+  season: ["Ice season", "1 September to 31 August, so one winter is one season (e.g. 2024-25).", "This project's choice: ice concentration in the Canadian Arctic is lowest in mid-September, before freeze-up [11]."],
+  weeks: ["Weeks", () => `Weekly CIS charts used for this cell in the season: weeks with at least ${MINF()} % of the cell charted.`],
+  freeze_up: ["Freeze-up", "First day of the first run of at least 21 days with SIC at or above 50 %.", "\"ice on 1 Sep\": the cell already has SIC of 50 % or more on 1 September (e.g. multi-year ice), so there is no freeze-up. " + RUN, FU_SRC],
+  break_up: ["Break-up", "First day after freeze-up (or after 1 September, if the season starts ice-covered) of a run of at least 21 days with SIC below 50 %.", "\"–\": SIC never stays below 50 % that long in the season. " + RUN, FU_SRC],
+  ow_days: ["Open water (days)", "Days in the season when the cell's daily curve of SIC is below 10 %.", "10 % follows the WMO definition of open water: less than one tenth ice [5]. The daily curve is smoothed from the weekly charts (see Daily signatures), so this counts between chart dates too. Blank (–) when the curve covers fewer than 330 days of the season."],
+  ow_weeks: ["Open water (weeks)", "Weekly charts in the season in which the cell's SIC is below 10 %, out of the season's Weeks.", "10 % follows the WMO definition of open water: less than one tenth ice [5]. Counted from the charts themselves, not from the smoothed curve."],
+  open_water_days: ["Open-water days", "Days in the season with SIC below 15 % in the smoothed daily curve.", "This map layer still uses 15 %, a threshold common in passive-microwave sea ice records (no source was recorded for its use here); the cell summary uses 10 %. " + RUN],
+  winter_sic: ["Winter SIC", "Mean SIC from 1 January to 31 March."],
+  thick_fy_day: ["Thick FY (thick first-year ice day)", "First day of the first run of at least 7 days in which thick first-year ice covers at least half of the cell.", "Thick first-year ice here is 70 cm and thicker (WMO medium and thick first-year ice, and first-year ice of unstated thickness [5]), as in the AI4Arctic classes [3], [4]."],
+  my_max: ["Max MY (highest multi-year share)", "Largest daily share of the cell covered by multi-year ice in the season.", "Multi-year ice here is all old ice: ice that has survived at least one summer melt (WMO old, second-year and multi-year ice [5]), as in the AI4Arctic classes [3], [4]."],
+  pair: ["Pair", "Two consecutive seasons; the second is compared with the first."],
+  twdtw: ["TWDTW", "Time-weighted dynamic time warping [10]. It lines up two seasons' daily curves by stretching and shifting time, so a season that is like the other but a few weeks later counts as similar. A logistic time weight makes large shifts costly: steepness 0.1 per day, midpoint 100 days, as in [10].", TWD],
+  distance: ["Distance (TWDTW)", "The difference left between the two seasons after the best alignment in time (TWDTW [10]): mean curve difference per aligned day plus the time weight. Lower means more alike in shape.", TWD],
+  plain: ["No warping", "The same difference measured day against same day, without aligning in time.", "Much larger than Distance: the seasons differ mainly in timing. Close to Distance: they differ in shape."],
+  median_abs_shift: ["Median shift", "Typical timing offset between the two seasons: the median, over the alignment, of how many days apart the matched days are (ignoring direction)."],
+  shift_freeze: ["Shift at freeze-up", "How many days later (+) or earlier (−) the second season reached the point the first season was at on its freeze-up day, read from the TWDTW alignment."],
+  shift_break: ["Shift at break-up", "How many days later (+) or earlier (−) the second season reached the point the first season was at on its break-up day, read from the TWDTW alignment."],
+  sic: ["SIC (sea ice concentration)", "Percentage of the cell covered by ice, from the total concentration (CT) of the chart's egg code, converted with the AI4Arctic rules [3], [4]."],
+  sod: ["SOD (stage of development)", "Ice type by age and thickness: new, young, first-year (thin, thick) and multi-year ice. Classes follow the AI4Arctic rules [3], [4]. Shares come from the egg code's partial concentrations, so mixtures are kept."],
+  floe: ["FLOE (floe size)", "Form of ice from the egg code: ice cakes, floes of different sizes, fast ice and bergs. Classes follow the AI4Arctic rules [3], [4]; sizes are WMO floe sizes [5]. Shares come from the partial concentrations."],
+  sod_overall: ["Overall", "The class with the largest share on each day (year × season strips); paler where it covers less of the cell."],
+  floe_overall: ["Overall", "The class with the largest share on each day (year × season strips); paler where it covers less of the cell."],
+  "sod:0": ["Open water", "Part of the cell without ice (100 % − SIC)."],
+  "sod:1": ["New ice", "New and young ice together: recently formed ice up to 30 cm thick (WMO new ice, nilas, young, grey and grey-white ice [5])."],
+  "sod:2": ["First-year ice", "Thin and thick first-year ice together: ice of not more than one winter's growth, 30 cm and thicker."],
+  "sod:3": ["Multi-year ice", "Old ice that has survived at least one summer melt (WMO old, second-year and multi-year ice [5])."],
+  "sod:4": ["No class", "Ice the chart gives no stage of development (e.g. glacier ice or unknown)."],
+  "floe:0": ["Open water", "Part of the cell without ice."],
+  "floe:1": ["Cake ice", "Ice cakes: pieces smaller than 20 m across."],
+  "floe:2": ["Small floe", "Floes 20 to 100 m across."],
+  "floe:3": ["Medium floe", "Floes 100 to 500 m across."],
+  "floe:4": ["Big floe", "Floes 500 m to 2 km across."],
+  "floe:5": ["Vast floe", "Floes 2 km across and larger."],
+  "floe:6": ["Bergs", "Icebergs and smaller pieces of glacier ice charted as the form of ice."],
+  "floe:7": ["Fast ice", "Ice attached to the coast or the sea floor; it has no floe size."],
+  "floe:8": ["No class", "Ice the chart gives no floe-size class (e.g. form not stated)."],
+  signature: ["Daily signature", "A cell's ice conditions as a smooth daily curve for each season, from the weekly charts: Nadaraya-Watson kernel regression [6], [7] with Gaussian weights about a week wide (wider where charts are sparse); the widths and limits are this project's choice.", "The curve fades out where the charts run out instead of carrying the last value on. Dots are the weekly chart values."],
+  polygons: ["Chart polygons", "CIS weekly regional ice charts [1], in SIGRID-3 format [2], divide the sea into polygons, each with one egg code (total concentration and up to three ice types with their stage and form). These are the polygons that gave this cell its weekly values."],
+  strip: ["Year × season", "One row per season (1 Sep to 31 Aug); each day is coloured by the daily signature. Read down a column to compare the same date across years."],
+  chart_date: ["Chart date", "Date of the weekly regional chart the polygon comes from [1]."],
+  region: ["Regional chart", "The CIS regional chart: Eastern Arctic, Hudson Bay or Western Arctic. Where two overlap, the one covering more of the cell is used."],
+  share_cell: ["Share of cell", "Part of the 5 km cell (counted in 1 km cells) inside this polygon."],
+  dom_sod: ["Dominant SOD", "The stage of development with at least 65 % of the ice in the polygon (the AI4Arctic rule [3], [4]); none if no type reaches it."],
+  land: ["Land", "Natural Earth 1:10m land [12], drawn for orientation only; the data come from the ice charts."],
+  names: ["Names", "Names of seas, bays and straits at approximate positions, for orientation. A name shows when its position is in view; where names would overlap, the smaller area's name is left out until you zoom in."],
+  "layer:Freeze-up": "freeze_up", "layer:Break-up": "break_up", "layer:Open-water days": "open_water_days",
+  "layer:Winter SIC (Jan-Mar)": "winter_sic", "layer:Thick first-year ice day": "thick_fy_day",
+  "layer:Highest multi-year share": "my_max", "layer:TWDTW distance": "distance", "layer:Median time shift": "median_abs_shift",
+  "layer:Shift at freeze-up": "shift_freeze", "layer:Shift at break-up": "shift_break",
+  "layer:Mean TWDTW distance (shape)": ["Mean TWDTW distance (shape)", "Mean of the TWDTW distance over all consecutive season pairs: how much the shape of the ice season changes from year to year, after allowing for timing."],
+  "layer:Mean time shift (timing)": ["Mean time shift (timing)", "Mean of the median TWDTW time shift over all consecutive season pairs: how much the timing moves from year to year (days)."],
+  "layer:Mean freeze-up change": ["Mean freeze-up change", "Mean number of days freeze-up moves between consecutive seasons (ignoring direction)."],
+  "layer:Mean break-up change": ["Mean break-up change", "Mean number of days break-up moves between consecutive seasons (ignoring direction)."],
+};
+const tip = document.createElement("div");
+tip.id = "tip"; tip.setAttribute("role", "tooltip"); tip.hidden = true;
+document.body.appendChild(tip);
+let tipFor = null;
+function showTip(el) {
+  let g = GLOSS[el.dataset.term];
+  if (typeof g === "string") g = GLOSS[g];
+  if (!g) return;
+  const [title, ...paras] = g.map((x) => (typeof x === "function" ? x() : x));
+  tip.replaceChildren();
+  const b = document.createElement("b"); b.textContent = title; tip.appendChild(b);
+  for (const t of paras) { const q = document.createElement("p"); q.textContent = t; tip.appendChild(q); }
+  tip.hidden = false; tipFor = el;
+  el.setAttribute("aria-describedby", "tip");
+  const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight, vw = document.documentElement.clientWidth;
+  const x = Math.max(8, Math.min(vw - w - 8, r.left));
+  const y = r.bottom + 6 + h < window.innerHeight ? r.bottom + 6 : Math.max(8, r.top - h - 6);
+  tip.style.left = `${x}px`; tip.style.top = `${y}px`;
+}
+function hideTip() { if (tipFor) tipFor.removeAttribute("aria-describedby"); tip.hidden = true; tipFor = null; }
+document.addEventListener("pointerover", (e) => {
+  if (e.pointerType !== "mouse") return;
+  const el = e.target.closest("[data-term]");
+  if (el && el !== tipFor) showTip(el);
+});
+document.addEventListener("pointerout", (e) => {
+  if (e.pointerType !== "mouse" || !tipFor) return;
+  if (!tipFor.contains(e.relatedTarget)) hideTip();
+});
+document.addEventListener("click", (e) => {   // touch: tap a word to open or close its explanation
+  const el = e.target.closest(".term[data-term]");
+  if (el && e.pointerType !== "mouse") { if (el === tipFor) hideTip(); else showTip(el); return; }
+  if (!el && tipFor && e.pointerType !== "mouse") hideTip();
+});
+document.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse" && tipFor) hideTip(); });
+document.addEventListener("focusin", (e) => { const el = e.target.closest && e.target.closest(".term[data-term]"); if (el) showTip(el); });
+document.addEventListener("focusout", () => hideTip());
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideTip(); });
+window.addEventListener("scroll", hideTip, { passive: true, capture: true });
+
+/* ---------- start ---------- */
+async function start() {
+  try {
+    M = JSON.parse(new TextDecoder().decode(await fetchBytes("manifest.json")));
+  } catch (err) {
+    $("status").textContent = `Could not load the data (${err.message}). Reload the page to try again.`;
+    return;
+  }
+  setShown(M.seasons.slice(-4));   // the latest four seasons
+  resizeMap(); fitView();
+  current.metric = "Freeze-up";
+  renderControls();
+  showLayer();
+  loadFrames();
+  poly.season = M.seasons[M.seasons.length - 1];
+  renderPolySeasons();
+  fetchBytes(`land${M.ext || ".txt"}`).then((b) => { land = new Uint8Array(b); landImg = buildLandImage(); drawMap(); drawPolyMap(); }).catch(() => {});
+  // link: #c<cell>[/sod|floe/overall|<class>]
+  const m = /^#c(\d+)(?:\/(sod|floe)\/(overall|\d+))?$/.exec(location.hash);
+  if (!m) return;
+  if (m[2]) {
+    const n = (m[2] === "sod" ? SOD_NAMES : FLOE_NAMES).length;
+    panelView.v = m[2];
+    if (m[3] === "overall" || Number(m[3]) < n) panelView.k[m[2]] = m[3];
+  }
+  const cell = Number(m[1]);
+  selectCell(Math.floor(cell / M.grid.nx), cell % M.grid.nx);
+}
+let lastWidth = window.innerWidth;
+window.addEventListener("resize", () => {
+  if (!M) return;
+  resizeMap(); drawMap(); if (lastDraw) lastDraw();
+  if (anim.on) drawAreaChart();
+  if (window.innerWidth !== lastWidth) { lastWidth = window.innerWidth; polyFit(); }
+  drawPolys();
+});
+const themeChange = () => {
+  if (!M) return;
+  landImg = buildLandImage();
+  if (anim.on) { drawAnimLegend(); drawAreaChart(); } else if (current.layer) drawLegend(current.layer);
+  drawMap(); if (lastDraw) lastDraw(); drawPolys();
+};
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", themeChange);
+new MutationObserver(themeChange).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+start();
+</script>
+</body></html>
