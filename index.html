@@ -214,6 +214,7 @@ details summary { cursor: pointer; font-size: 0.82rem; color: var(--muted); }
   </div>
   <select id="metric" aria-label="Layer"></select>
   <label class="pick" id="periodbox" hidden><span id="periodlabel">Season</span> <select id="period"></select></label>
+  <label class="pick" id="pairsbox" hidden><span data-term="years_compared">Years compared</span> <select id="pairsel"><option value="all">All pairs</option><option value="consecutive">Consecutive years</option></select></label>
   <div class="animctl" id="animctl" hidden>
     <select id="animvar" aria-label="Variable shown in the animation">
       <option value="sic">SIC</option><option value="sod">SOD (dominant class)</option><option value="floe">FLOE (dominant class)</option>
@@ -771,12 +772,19 @@ function renderControls() {
   const isAnim = current.group === "animation";
   $("metric").hidden = isAnim;
   $("animctl").hidden = !isAnim;
-  if (isAnim) { $("periodbox").hidden = true; return; }
+  if (isAnim) { $("periodbox").hidden = true; $("pairsbox").hidden = true; return; }
   const sel = $("metric");
   const labels = metricsFor(current.group);
   if (!labels.includes(current.metric)) current.metric = labels[0];
   sel.innerHTML = labels.map((l) => `<option${l === current.metric ? " selected" : ""}>${l}</option>`).join("");
-  const opts = M.layers.filter((l) => l.group === current.group && l.label === current.metric);
+  let opts = M.layers.filter((l) => l.group === current.group && l.label === current.metric);
+  const pairKinds = [...new Set(opts.map((l) => l.pairs).filter(Boolean))];   // shape-difference maps: all / consecutive pairs
+  $("pairsbox").hidden = pairKinds.length < 2;
+  if (pairKinds.length) {
+    if (!pairKinds.includes(current.pairs)) current.pairs = pairKinds[0];
+    opts = opts.filter((l) => l.pairs === current.pairs);
+    $("pairsel").value = current.pairs;
+  }
   if (!current.layer || !opts.includes(current.layer)) {
     current.layer = opts.find((l) => l.period === (current.layer && current.layer.period)) || opts.find((l) => l.period === "mean") || opts[0];
   }
@@ -789,6 +797,7 @@ function renderControls() {
 document.querySelectorAll("#groups button").forEach((b) => (b.onclick = () => {
   current.group = b.dataset.group; current.metric = null; current.layer = null; renderControls(); showLayer();
 }));
+$("pairsel").onchange = (e) => { current.pairs = e.target.value; renderControls(); showLayer(); };
 $("metric").onchange = (e) => { current.metric = e.target.value; current.layer = null; renderControls(); showLayer(); };
 
 async function showLayer() {
@@ -2074,7 +2083,7 @@ const GLOSS = {
   anim_charted: ["Charted", "Share of the area's cells with a value in the frame. Where it drops, the mean SIC covers only part of the area."],
   anim_share: ["Share of the area", "Share of the area's cells whose dominant class is each class, frame by frame. The blank part at the top is cells without a value (not charted)."],
   not_charted: ["Not charted", () => `No value in this frame: the cell was charted on less than ${MINF()} % of its area that week, the chart gave no concentration, or (Daily) the cell is more than three kernel widths from a chart.`],
-  g_consistency: ["Consistency", "Per cell, how much a place's ice season changes from year to year, in shape and in timing: the mean over all consecutive season pairs, or, for the shape difference by part of year or month, over all pairs of seasons."],
+  g_consistency: ["Consistency", "Per cell, how much a place's ice season changes from year to year, in shape and in timing: the mean over all consecutive season pairs, or, for the shape difference by part of year or month, over all pairs of seasons or consecutive seasons (Years compared)."],
   season: ["Ice season", "1 September to 31 August, so one winter is one season (e.g. 2024-25).", "This project's choice: ice concentration in the Canadian Arctic is lowest in mid-September, before freeze-up [11]."],
   weeks: ["Weeks", () => `Weekly CIS charts used for this cell in the season: weeks with at least ${MINF()} % of the cell charted.`],
   freeze_up: ["Freeze-up", "First day of the first run of at least 21 days with SIC at or above 50 %.", "\"ice on 1 Sep\": the cell already has SIC of 50 % or more on 1 September (e.g. multi-year ice), so there is no freeze-up. " + RUN, FU_SRC],
@@ -2127,8 +2136,9 @@ const GLOSS = {
   "layer:Mean TWDTW distance (shape)": ["Mean TWDTW distance (shape)", "Mean of the TWDTW distance over all consecutive season pairs: how much the shape of the ice season changes from year to year, after allowing for timing."],
   "layer:Mean time shift (timing)": ["Mean time shift (timing)", "Mean of the median TWDTW time shift over all consecutive season pairs: how much the timing moves from year to year (days)."],
   "layer:Mean freeze-up change": ["Mean freeze-up change", "Mean number of days freeze-up moves between consecutive seasons (ignoring direction)."],
-  "layer:Shape difference by part of year": ["Shape difference by part of year", "How differently the ice evolves at a place from year to year, in one part of the ice season (Oct-Dec, Jan-Mar, Apr-Jun, Jul-Sep; Sep is the start of the season, Jul-Aug its end) or over the whole season, on a 0-1 scale. Every season is compared with every other (all pairs of seasons with a curve on at least 330 days) and aligned in time with TWDTW [10], so earlier or later timing is taken out. Then, day by day, the difference left between the aligned curves (SIC and the shares of new, young, first-year and old ice) is averaged over the days of that part and over the pairs, and divided by its largest possible value (\u221a3). 0 = the same shape every year; higher = less repeatable. The colours reach their darkest at 0.3 (about 96 % of cells lie below it). The windows, the all-pairs mean and the scaling are this project's choices."],
-  "layer:Shape difference by month": ["Shape difference by month", "How differently the ice evolves at a place from year to year, in one month of the ice season or over the whole season, on a 0-1 scale. Every season is compared with every other (all pairs of seasons with a curve on at least 330 days) and aligned in time with TWDTW [10], so earlier or later timing is taken out. Then, day by day, the difference left between the aligned curves (SIC and the shares of new, young, first-year and old ice) is averaged over the days of that month and over the pairs, and divided by its largest possible value (\u221a3). 0 = the same shape every year; higher = less repeatable. The colours reach their darkest at 0.3 (about 96 % of cells lie below it). The windows, the all-pairs mean and the scaling are this project's choices."],
+  years_compared: ["Years compared", "Which seasons are compared for the shape-difference maps. All pairs: every season with every other (120 pairs for 16 seasons), so long-term change counts too. Consecutive years: each season with the next (15 pairs), as the other Consistency maps, so only year-to-year change counts. Both use the same 0-1 scale and colours."],
+  "layer:Shape difference by part of year": ["Shape difference by part of year", "How differently the ice evolves at a place from year to year, in one part of the ice season (Oct-Dec, Jan-Mar, Apr-Jun, Jul-Sep; Sep is the start of the season, Jul-Aug its end) or over the whole season, on a 0-1 scale. Every season is compared with every other (Years compared: all pairs) or with the next season only (consecutive years), using seasons with a curve on at least 330 days, and aligned in time with TWDTW [10], so earlier or later timing is taken out. Then, day by day, the difference left between the aligned curves (SIC and the shares of new, young, first-year and old ice) is averaged over the days of that part and over the pairs, and divided by its largest possible value (\u221a3). 0 = the same shape every year; higher = less repeatable. The colours reach their darkest at 0.3 (about 96 % of cells lie below it). All pairs also include long-term change (e.g. 2010-11 vs 2025-26); consecutive years show only how much a place changes from one year to the next. The windows, the means over pairs and the scaling are this project's choices."],
+  "layer:Shape difference by month": ["Shape difference by month", "How differently the ice evolves at a place from year to year, in one month of the ice season or over the whole season, on a 0-1 scale. Every season is compared with every other (Years compared: all pairs) or with the next season only (consecutive years), using seasons with a curve on at least 330 days, and aligned in time with TWDTW [10], so earlier or later timing is taken out. Then, day by day, the difference left between the aligned curves (SIC and the shares of new, young, first-year and old ice) is averaged over the days of that month and over the pairs, and divided by its largest possible value (\u221a3). 0 = the same shape every year; higher = less repeatable. The colours reach their darkest at 0.3 (about 96 % of cells lie below it). All pairs also include long-term change (e.g. 2010-11 vs 2025-26); consecutive years show only how much a place changes from one year to the next. The windows, the means over pairs and the scaling are this project's choices."],
   "layer:Mean break-up change": ["Mean break-up change", "Mean number of days break-up moves between consecutive seasons (ignoring direction)."],
 };
 const tip = document.createElement("div");
