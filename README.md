@@ -9,6 +9,8 @@ Interactive map of how sea ice evolves through the ice season (1 September to 31
 - Click a cell for its sea ice concentration (SIC), stage of development (SOD) and floe size (FLOE)
   through each season, the chart polygons behind them, and its freeze-up and break-up dates.
 - Maps of freeze-up, break-up, open-water days and year-to-year consistency per season.
+- How alike the ice season is from year to year (0-1, all pairs of seasons), for the whole season, each
+  part of the year (Oct-Dec, Jan-Mar, Apr-Jun, Jul-Sep) or each month.
 - Animation: SIC or the dominant SOD / FLOE class week by week or day by day, summed over the
   whole area or a box drawn on the map.
 - Every term has an explanation (hover or tap); sources are in the References section of the page.

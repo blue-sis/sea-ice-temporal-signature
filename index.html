@@ -356,6 +356,8 @@ function setSeasonColors(seasons) {
 }
 const SEQ = ["#cde2fb", "#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95", "#0d366b"];
 const DIV = ["#1c5cab", "#86b6ef", "#f0efec", "#f4a58a", "#c0392b"];
+const RED = ["#fde4dc", "#f9bba8", "#f2917a", "#e3644f", "#c43d2e", "#962a20", "#651a14"];   // shape difference, light = alike
+const stopsOf = (L) => (L.cmap === "div" ? DIV : L.cmap === "red" ? RED : SEQ);
 const WATER = "#cde2fb";
 const RAMP5 = ["#86b6ef", "#5598e7", "#2a78d6", "#1c5cab", "#104281"];
 const SIC_RAMP = [WATER, "#86b6ef", "#2a78d6", "#104281"];
@@ -483,6 +485,7 @@ function fmtValue(L, v) {
   if (L.unit === "share") return `${Math.round(v * 100)} %`;
   if (L.unit === "%") return `${v.toFixed(0)} %`;
   if (L.unit === "days") return `${v > 0 && L.cmap === "div" ? "+" : ""}${v.toFixed(0)} d`;
+  if (L.unit === "0-1") return v.toFixed(2);
   return v.toFixed(3);
 }
 
@@ -498,7 +501,7 @@ function buildLayerImage(values, L) {
   c.width = ncols; c.height = nrows;
   const ctx = c.getContext("2d");
   const img = ctx.createImageData(ncols, nrows);
-  const stops = L.cmap === "div" ? DIV : SEQ;
+  const stops = stopsOf(L);
   const lut = [];
   for (let k = 0; k < 256; k++) lut.push(ramp(stops, k / 255));
   const span = (L.vmax - L.vmin) || 1;
@@ -723,19 +726,22 @@ $("names").onchange = drawMap;
 /* ---------- legend ---------- */
 function drawLegend(L) {
   const c = $("legendbar"), ctx = c.getContext("2d");
-  const stops = L.cmap === "div" ? DIV : SEQ;
+  const stops = stopsOf(L);
   for (let x = 0; x < c.width; x++) {
     const p = ramp(stops, x / (c.width - 1));
     ctx.fillStyle = `rgb(${p[0]},${p[1]},${p[2]})`;
     ctx.fillRect(x, 0, 1, c.height);
   }
-  const period = L.period ? (L.period === "mean" ? "mean over seasons" : L.period) : "mean over consecutive seasons";
-  const unit = L.kind === "day" ? "" : L.unit && L.unit !== "share" ? ` (${L.unit})` : "";
+  const period = L.period ? (L.period === "mean" ? "mean over seasons" : L.period + (L.period_note ? ` · ${L.period_note}` : "")) : "mean over consecutive seasons";
+  const unit = L.kind === "day" || L.unit === "0-1" ? "" : L.unit && L.unit !== "share" ? ` (${L.unit})` : "";
   $("legendtitle").textContent = `${L.label}${unit} · ${period}`;
   $("legendtitle").dataset.term = `layer:${L.label}`;
   const ticks = [];
   if (L.kind === "day") {
     for (let k = 0; k < 12; k++) if (MONTH_START[k] >= L.vmin && MONTH_START[k] <= L.vmax) ticks.push([MONTH_START[k], `1 ${MONTHS[k]}`]);
+  } else if (L.cmap === "red") {   // 0-1 shape difference: round ticks, the last one capped
+    for (let v = 0; v <= L.vmax + 1e-9; v += 0.1) ticks.push([v, v.toFixed(1)]);
+    if (L.hi > L.vmax) ticks[ticks.length - 1][1] = `≥ ${ticks[ticks.length - 1][1]}`;
   } else {
     for (let k = 0; k <= 4; k++) {
       const v = L.vmin + (L.vmax - L.vmin) * k / 4;
@@ -748,6 +754,7 @@ function drawLegend(L) {
   for (const [v, t] of ticks) {
     const s = document.createElement("span");
     s.style.left = `${((v - L.vmin) / span) * 100}%`;
+    if (v - L.vmin < span * 0.01) s.style.transform = "none";   // a label at the left end stays inside the bar
     s.textContent = t;
     box.appendChild(s);
   }
@@ -775,7 +782,7 @@ function renderControls() {
   }
   const sel2 = $("period");
   $("periodbox").hidden = opts.length < 2;
-  $("periodlabel").textContent = current.group === "twdtw" ? "Pair" : "Season";
+  $("periodlabel").textContent = current.group === "twdtw" ? "Pair" : (current.layer && current.layer.period_label) || "Season";
   sel2.innerHTML = opts.map((l, k) => `<option value="${k}"${l === current.layer ? " selected" : ""}>${l.period === "mean" ? "mean over seasons" : l.period}</option>`).join("");
   sel2.onchange = () => { current.layer = opts[Number(sel2.value)]; renderControls(); showLayer(); };
 }
@@ -2067,7 +2074,7 @@ const GLOSS = {
   anim_charted: ["Charted", "Share of the area's cells with a value in the frame. Where it drops, the mean SIC covers only part of the area."],
   anim_share: ["Share of the area", "Share of the area's cells whose dominant class is each class, frame by frame. The blank part at the top is cells without a value (not charted)."],
   not_charted: ["Not charted", () => `No value in this frame: the cell was charted on less than ${MINF()} % of its area that week, the chart gave no concentration, or (Daily) the cell is more than three kernel widths from a chart.`],
-  g_consistency: ["Consistency", "Per cell, the mean over all consecutive season pairs: how much a place's ice season changes from year to year, in shape and in timing."],
+  g_consistency: ["Consistency", "Per cell, how much a place's ice season changes from year to year, in shape and in timing: the mean over all consecutive season pairs, or, for the shape difference by part of year or month, over all pairs of seasons."],
   season: ["Ice season", "1 September to 31 August, so one winter is one season (e.g. 2024-25).", "This project's choice: ice concentration in the Canadian Arctic is lowest in mid-September, before freeze-up [11]."],
   weeks: ["Weeks", () => `Weekly CIS charts used for this cell in the season: weeks with at least ${MINF()} % of the cell charted.`],
   freeze_up: ["Freeze-up", "First day of the first run of at least 21 days with SIC at or above 50 %.", "\"ice on 1 Sep\": the cell already has SIC of 50 % or more on 1 September (e.g. multi-year ice), so there is no freeze-up. " + RUN, FU_SRC],
@@ -2120,6 +2127,8 @@ const GLOSS = {
   "layer:Mean TWDTW distance (shape)": ["Mean TWDTW distance (shape)", "Mean of the TWDTW distance over all consecutive season pairs: how much the shape of the ice season changes from year to year, after allowing for timing."],
   "layer:Mean time shift (timing)": ["Mean time shift (timing)", "Mean of the median TWDTW time shift over all consecutive season pairs: how much the timing moves from year to year (days)."],
   "layer:Mean freeze-up change": ["Mean freeze-up change", "Mean number of days freeze-up moves between consecutive seasons (ignoring direction)."],
+  "layer:Shape difference by part of year": ["Shape difference by part of year", "How differently the ice evolves at a place from year to year, in one part of the ice season (Oct-Dec, Jan-Mar, Apr-Jun, Jul-Sep; Sep is the start of the season, Jul-Aug its end) or over the whole season, on a 0-1 scale. Every season is compared with every other (all pairs of seasons with a curve on at least 330 days) and aligned in time with TWDTW [10], so earlier or later timing is taken out. Then, day by day, the difference left between the aligned curves (SIC and the shares of new, young, first-year and old ice) is averaged over the days of that part and over the pairs, and divided by its largest possible value (\u221a3). 0 = the same shape every year; higher = less repeatable. The colours reach their darkest at 0.3 (about 96 % of cells lie below it). The windows, the all-pairs mean and the scaling are this project's choices."],
+  "layer:Shape difference by month": ["Shape difference by month", "How differently the ice evolves at a place from year to year, in one month of the ice season or over the whole season, on a 0-1 scale. Every season is compared with every other (all pairs of seasons with a curve on at least 330 days) and aligned in time with TWDTW [10], so earlier or later timing is taken out. Then, day by day, the difference left between the aligned curves (SIC and the shares of new, young, first-year and old ice) is averaged over the days of that month and over the pairs, and divided by its largest possible value (\u221a3). 0 = the same shape every year; higher = less repeatable. The colours reach their darkest at 0.3 (about 96 % of cells lie below it). The windows, the all-pairs mean and the scaling are this project's choices."],
   "layer:Mean break-up change": ["Mean break-up change", "Mean number of days break-up moves between consecutive seasons (ignoring direction)."],
 };
 const tip = document.createElement("div");
