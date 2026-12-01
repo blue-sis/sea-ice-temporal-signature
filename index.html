@@ -214,7 +214,8 @@ details summary { cursor: pointer; font-size: 0.82rem; color: var(--muted); }
   </div>
   <select id="metric" aria-label="Layer"></select>
   <label class="pick" id="periodbox" hidden><span id="periodlabel">Season</span> <select id="period"></select></label>
-  <label class="pick" id="pairsbox" hidden><span data-term="years_compared">Years compared</span> <select id="pairsel"><option value="all">All pairs</option><option value="consecutive">Consecutive years</option></select></label>
+  <label class="pick" id="pairsbox" hidden><span data-term="years_compared">Years compared</span> <select id="pairsel"></select></label>
+  <span class="pick" id="pairseasons" hidden><span data-term="years_compared">Seasons</span> <select id="seasa" aria-label="First season"></select> vs <select id="seasb" aria-label="Second season"></select></span>
   <div class="animctl" id="animctl" hidden>
     <select id="animvar" aria-label="Variable shown in the animation">
       <option value="sic">SIC</option><option value="sod">SOD (dominant class)</option><option value="floe">FLOE (dominant class)</option>
@@ -405,8 +406,14 @@ async function fetchBytes(path) {
 
 async function getLayer(id) {
   if (layerCache.has(id)) return layerCache.get(id);
-  const L = M.layers.find((l) => l.id === id);
+  const L = M.layers.find((l) => l.id === id) || pairLayers.get(id);
   const buf = await fetchBytes(`layers/${id}${M.ext || ".txt"}`);
+  if (L.dtype === "u8") {   // single-pair maps: value * scale, 255 = none
+    const q = new Uint8Array(buf), out = new Float32Array(q.length);
+    for (let i = 0; i < q.length; i++) out[i] = q[i] === 255 ? NaN : q[i] / L.scale;
+    layerCache.set(id, out);
+    return out;
+  }
   if (M.layer_dtype === "float32") { const f = new Float32Array(buf); layerCache.set(id, f); return f; }   // --full build
   const q = new Uint16Array(buf);
   const out = new Float32Array(q.length);
@@ -762,6 +769,16 @@ function drawLegend(L) {
 }
 
 /* ---------- layer controls ---------- */
+const PAIR_NAMES = { all: "All pairs (mean)", consecutive: "Consecutive years (mean)", two: "Two seasons" };
+const pairLayers = new Map();   // single-pair shape-difference layers, made from M.cw_pairs (not listed in M.layers)
+function pairLayer(a, b, k) {
+  const P = M.cw_pairs, id = `cw_pair_${a}_${b}_${P.slugs[k]}`;
+  if (!pairLayers.has(id)) {
+    pairLayers.set(id, { id, group: "consistency", label: P.label, unit: "0-1", kind: "value", cmap: "red", period: P.windows[k],
+      period_label: "Part of year", period_note: `${a} vs ${b}`, pairs: "two", lo: 0, hi: 1, vmin: 0, vmax: P.vmax, dtype: "u8", scale: P.scale });
+  }
+  return pairLayers.get(id);
+}
 function metricsFor(group) {
   const seen = [];
   for (const l of M.layers) if (l.group === group && !seen.includes(l.label)) seen.push(l.label);
@@ -772,18 +789,31 @@ function renderControls() {
   const isAnim = current.group === "animation";
   $("metric").hidden = isAnim;
   $("animctl").hidden = !isAnim;
-  if (isAnim) { $("periodbox").hidden = true; $("pairsbox").hidden = true; return; }
+  if (isAnim) { $("periodbox").hidden = true; $("pairsbox").hidden = true; $("pairseasons").hidden = true; return; }
   const sel = $("metric");
   const labels = metricsFor(current.group);
   if (!labels.includes(current.metric)) current.metric = labels[0];
   sel.innerHTML = labels.map((l) => `<option${l === current.metric ? " selected" : ""}>${l}</option>`).join("");
   let opts = M.layers.filter((l) => l.group === current.group && l.label === current.metric);
   const pairKinds = [...new Set(opts.map((l) => l.pairs).filter(Boolean))];   // shape-difference maps: all / consecutive pairs
+  const P = M.cw_pairs;
+  if (P && current.metric === P.label) pairKinds.push("two");                 // single pairs (part of year only)
   $("pairsbox").hidden = pairKinds.length < 2;
+  $("pairseasons").hidden = true;
   if (pairKinds.length) {
     if (!pairKinds.includes(current.pairs)) current.pairs = pairKinds[0];
-    opts = opts.filter((l) => l.pairs === current.pairs);
+    $("pairsel").innerHTML = pairKinds.map((k) => `<option value="${k}">${PAIR_NAMES[k]}</option>`).join("");
     $("pairsel").value = current.pairs;
+    if (current.pairs === "two") {
+      const S = P.seasons;
+      if (!S.includes(current.seasA)) current.seasA = S[S.length - 2];
+      if (!S.includes(current.seasB) || current.seasB === current.seasA) current.seasB = S[S.indexOf(current.seasA) + 1] || S[S.indexOf(current.seasA) - 1];
+      const [a, b] = [current.seasA, current.seasB].sort();
+      opts = P.windows.map((w, k) => pairLayer(a, b, k));
+      $("seasa").innerHTML = S.map((x) => `<option${x === current.seasA ? " selected" : ""}>${x}</option>`).join("");
+      $("seasb").innerHTML = S.filter((x) => x !== current.seasA).map((x) => `<option${x === current.seasB ? " selected" : ""}>${x}</option>`).join("");
+      $("pairseasons").hidden = false;
+    } else opts = opts.filter((l) => l.pairs === current.pairs);
   }
   if (!current.layer || !opts.includes(current.layer)) {
     current.layer = opts.find((l) => l.period === (current.layer && current.layer.period)) || opts.find((l) => l.period === "mean") || opts[0];
@@ -798,6 +828,8 @@ document.querySelectorAll("#groups button").forEach((b) => (b.onclick = () => {
   current.group = b.dataset.group; current.metric = null; current.layer = null; renderControls(); showLayer();
 }));
 $("pairsel").onchange = (e) => { current.pairs = e.target.value; renderControls(); showLayer(); };
+$("seasa").onchange = (e) => { current.seasA = e.target.value; renderControls(); showLayer(); };
+$("seasb").onchange = (e) => { current.seasB = e.target.value; renderControls(); showLayer(); };
 $("metric").onchange = (e) => { current.metric = e.target.value; current.layer = null; renderControls(); showLayer(); };
 
 async function showLayer() {
@@ -2136,7 +2168,7 @@ const GLOSS = {
   "layer:Mean TWDTW distance (shape)": ["Mean TWDTW distance (shape)", "Mean of the TWDTW distance over all consecutive season pairs: how much the shape of the ice season changes from year to year, after allowing for timing."],
   "layer:Mean time shift (timing)": ["Mean time shift (timing)", "Mean of the median TWDTW time shift over all consecutive season pairs: how much the timing moves from year to year (days)."],
   "layer:Mean freeze-up change": ["Mean freeze-up change", "Mean number of days freeze-up moves between consecutive seasons (ignoring direction)."],
-  years_compared: ["Years compared", "Which seasons are compared for the shape-difference maps. All pairs: every season with every other (120 pairs for 16 seasons), so long-term change counts too. Consecutive years: each season with the next (15 pairs), as the other Consistency maps, so only year-to-year change counts. Both use the same 0-1 scale and colours."],
+  years_compared: ["Years compared", "Which seasons are compared for the shape-difference maps. All pairs (mean): the mean over every season compared with every other (120 pairs for 16 seasons), so long-term change counts too. Consecutive years (mean): the mean over each season compared with the next (15 pairs), as the other Consistency maps, so only year-to-year change counts. Two seasons (part of year only): the difference between the two seasons you pick, no mean; a cell is blank if either season has a curve on fewer than 330 days. All use the same 0-1 scale and colours."],
   "layer:Shape difference by part of year": ["Shape difference by part of year", "How differently the ice evolves at a place from year to year, in one part of the ice season (Oct-Dec, Jan-Mar, Apr-Jun, Jul-Sep; Sep is the start of the season, Jul-Aug its end) or over the whole season, on a 0-1 scale. Every season is compared with every other (Years compared: all pairs) or with the next season only (consecutive years), using seasons with a curve on at least 330 days, and aligned in time with TWDTW [10], so earlier or later timing is taken out. Then, day by day, the difference left between the aligned curves (SIC and the shares of new, young, first-year and old ice) is averaged over the days of that part and over the pairs, and divided by its largest possible value (\u221a3). 0 = the same shape every year; higher = less repeatable. The colours reach their darkest at 0.3 (about 96 % of cells lie below it). All pairs also include long-term change (e.g. 2010-11 vs 2025-26); consecutive years show only how much a place changes from one year to the next. The windows, the means over pairs and the scaling are this project's choices."],
   "layer:Shape difference by month": ["Shape difference by month", "How differently the ice evolves at a place from year to year, in one month of the ice season or over the whole season, on a 0-1 scale. Every season is compared with every other (Years compared: all pairs) or with the next season only (consecutive years), using seasons with a curve on at least 330 days, and aligned in time with TWDTW [10], so earlier or later timing is taken out. Then, day by day, the difference left between the aligned curves (SIC and the shares of new, young, first-year and old ice) is averaged over the days of that month and over the pairs, and divided by its largest possible value (\u221a3). 0 = the same shape every year; higher = less repeatable. The colours reach their darkest at 0.3 (about 96 % of cells lie below it). All pairs also include long-term change (e.g. 2010-11 vs 2025-26); consecutive years show only how much a place changes from one year to the next. The windows, the means over pairs and the scaling are this project's choices."],
   "layer:Mean break-up change": ["Mean break-up change", "Mean number of days break-up moves between consecutive seasons (ignoring direction)."],
